@@ -133,7 +133,9 @@ describe('combine', () => {
     const chosen = suggestions.filter((x) => x.category === 'cost' || x.category === 'size');
     expect(chosen).toHaveLength(2);
     // chosen in the "wrong" order: combine still puts the trim last
-    const res = combine(s, undefined, [chosen[1], chosen[0]].sort((a) => (a.category === 'size' ? -1 : 1)));
+    const trim = chosen.find((x) => x.category === 'size')!;
+    const casing = chosen.find((x) => x.category === 'cost')!;
+    const res = combine(s, undefined, [trim, casing]);
     expect(res.reasons).toEqual([]);
     expect(res.ok).toBe(true);
     expect(res.edits[res.edits.length - 1].kind).toBe('trim');
@@ -243,13 +245,40 @@ describe('worker handleMessage', () => {
     expect(posted.filter((p) => p.runId === 1 && (p.event.type === 'suggestion' || p.event.type === 'rejected'))).toEqual([]);
   });
 
-  it('reports an unreadable file as done with an error', async () => {
+  it('reports an unreadable file as an error event', async () => {
     const posted: WorkerReply[] = [];
     await handleMessage({ type: 'run', bytes: new Uint8Array([1, 2, 3]), overrides: undefined, runId: 7 }, (r) => posted.push(r));
     expect(posted).toHaveLength(1);
     expect(posted[0].runId).toBe(7);
-    expect(posted[0].event).toEqual({ type: 'done' });
-    expect(posted[0].error).toBeTruthy();
+    expect(posted[0].event.type).toBe('error');
+    expect((posted[0].event as { message: string }).message).toBeTruthy();
+  });
+
+  it('a run that throws after parsing posts one error event and nothing after it', async () => {
+    const posted: WorkerReply[] = [];
+    async function* failing(): AsyncGenerator<SuggestEvent> {
+      yield { type: 'total', count: 3 };
+      throw new Error('boom');
+    }
+    await expect(handleMessage({ type: 'run', bytes: bytesOf('brass_casings'), overrides: undefined, runId: 9 },
+      (r) => posted.push(r), failing)).resolves.toBeUndefined();
+    expect(posted).toEqual([
+      { runId: 9, event: { type: 'total', count: 3 } },
+      { runId: 9, event: { type: 'error', message: 'boom' } },
+    ]);
+  });
+
+  it('a superseded run that throws posts nothing', async () => {
+    const posted: WorkerReply[] = [];
+    async function* failingLater(): AsyncGenerator<SuggestEvent> {
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('late');
+    }
+    const a = handleMessage({ type: 'run', bytes: bytesOf('brass_casings'), overrides: undefined, runId: 10 }, (r) => posted.push(r), failingLater);
+    const b = handleMessage({ type: 'run', bytes: bytesOf('brass_casings'), overrides: undefined, runId: 11 }, (r) => posted.push(r));
+    await Promise.all([a, b]);
+    expect(posted.filter((p) => p.runId === 10)).toEqual([]);
+    expect(posted.some((p) => p.runId === 11 && p.event.type === 'done')).toBe(true);
   });
 });
 

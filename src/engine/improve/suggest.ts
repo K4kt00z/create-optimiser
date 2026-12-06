@@ -12,10 +12,16 @@ import { fill, verify } from './verify';
 export interface Suggestion extends Candidate { effect: Effect; warnings: string[] }
 export interface Rejection { title: string; reasons: string[] }
 export type SuggestEvent =
+  /**
+   * The number of candidates found. Not the number of events that follow: no-benefit speed candidates are dropped
+   * silently, so consumers must finish on `done` or `error`, never on reaching this count.
+   */
   | { type: 'total'; count: number }
   | { type: 'suggestion'; suggestion: Suggestion }
   | { type: 'rejected'; rejection: Rejection }
-  | { type: 'done' };
+  | { type: 'done' }
+  /** posted by the worker when the file cannot be read or the run fails; nothing follows it */
+  | { type: 'error'; message: string };
 export interface CombinedResult {
   ok: boolean;
   reasons: string[];
@@ -95,6 +101,8 @@ export function combine(s: Schematic, o: Overrides | undefined, chosen: Suggesti
   if (clashing.length) return { ok: false, reasons: [EXCLUSIVE_REASON], involved: clashing, effect: emptyEffect(), edits };
 
   const opts: VerifyOptions = {};
+  // allowSlower applies to the whole merged list. That is acceptable only because every non-speed suggestion was
+  // verified on its own without allowSlower, so it does not slow anything; the speed/fix change is the one that may.
   if (chosen.some((c) => c.opts?.allowSlower)) opts.allowSlower = true;
   if (chosen.some((c) => c.opts?.fixesOverstress)) opts.fixesOverstress = true;
   const offset: Vec3 = [0, 0, 0];

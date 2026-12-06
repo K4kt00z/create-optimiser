@@ -3,30 +3,34 @@ import { parseSchematic } from '../nbt/parse';
 import { runSuggestions, type SuggestEvent } from './suggest';
 
 export interface RunMessage { type: 'run'; bytes: Uint8Array; overrides: Overrides | undefined; runId: number }
-/** One event of run `runId`. `error` is set (with a `done` event) when the file could not be read. */
-export interface WorkerReply { runId: number; event: SuggestEvent; error?: string }
+/** One event of run `runId`. A run ends with `done` or `error`, unless a newer run superseded it. */
+export interface WorkerReply { runId: number; event: SuggestEvent }
 
 let latest = -Infinity;
 
 /**
  * Runs the suggestions for one `run` message, posting each event. A message with a newer `runId` makes the older
- * run stop at its next event without posting anything more (not even `done`).
+ * run stop at its next event without posting anything more (not even `done`). An unreadable file or a failing run
+ * posts one `error` event (if the run is still the latest) and nothing after it. `run` is injectable for tests.
  */
-export async function handleMessage(msg: RunMessage, post: (r: WorkerReply) => void): Promise<void> {
+export async function handleMessage(
+  msg: RunMessage, post: (r: WorkerReply) => void, run: typeof runSuggestions = runSuggestions,
+): Promise<void> {
   if (msg.type !== 'run') return;
   const runId = msg.runId;
   latest = runId;
-  let s;
+  const fail = (e: unknown) => {
+    if (latest === runId) post({ runId, event: { type: 'error', message: e instanceof Error ? e.message : String(e) } });
+  };
   try {
-    s = await parseSchematic(msg.bytes);
+    const s = await parseSchematic(msg.bytes);
+    if (latest !== runId) return;
+    for await (const event of run(s, msg.overrides)) {
+      if (latest !== runId) return; // leaving the loop closes the generator
+      post({ runId, event });
+    }
   } catch (e) {
-    if (latest === runId) post({ runId, event: { type: 'done' }, error: e instanceof Error ? e.message : String(e) });
-    return;
-  }
-  if (latest !== runId) return;
-  for await (const event of runSuggestions(s, msg.overrides)) {
-    if (latest !== runId) return; // leaving the loop closes the generator
-    post({ runId, event });
+    fail(e);
   }
 }
 
@@ -38,5 +42,7 @@ if (typeof g.document === 'undefined' && typeof g.postMessage === 'function') {
     onmessage: ((e: MessageEvent<RunMessage>) => void) | null;
     postMessage(message: WorkerReply): void;
   };
-  scope.onmessage = (e: MessageEvent<RunMessage>) => { void handleMessage(e.data, (r) => scope.postMessage(r)); };
+  scope.onmessage = (e: MessageEvent<RunMessage>) => {
+    handleMessage(e.data, (r) => scope.postMessage(r)).catch((err: unknown) => console.error('improve worker', err));
+  };
 }
