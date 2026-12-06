@@ -1,14 +1,31 @@
 <script lang="ts">
   import { loadFile, app } from './state.svelte';
+  import { onMount } from 'svelte';
   let over = $state(false);
+  let depth = 0;
   let input: HTMLInputElement;
 
   function onDrop(e: DragEvent) {
     e.preventDefault();
+    depth = 0;
     over = false;
     const f = e.dataTransfer?.files[0];
     if (f) loadFile(f);
   }
+  onMount(() => {
+    const stop = (e: DragEvent) => e.preventDefault();
+    const drop = (e: DragEvent) => {
+      e.preventDefault();
+      const f = e.dataTransfer?.files[0];
+      if (f) loadFile(f);
+    };
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', stop);
+      window.removeEventListener('drop', drop);
+    };
+  });
   function onPick(e: Event) {
     const el = e.currentTarget as HTMLInputElement;
     const f = el.files?.[0];
@@ -23,9 +40,10 @@
   class:compact={!!app.report}
   role="group"
   aria-label="Schematic upload"
+  ondragenter={() => { depth++; over = true; }}
   ondragover={(e) => { e.preventDefault(); over = true; }}
-  ondragleave={() => (over = false)}
-  ondrop={onDrop}
+  ondragleave={() => { depth = Math.max(0, depth - 1); if (depth === 0) over = false; }}
+  ondrop={(e) => { e.stopPropagation(); onDrop(e); }}
 >
   <button type="button" class="pick" onclick={() => input.click()}>
     <strong>Drop a Create schematic (.nbt)</strong>

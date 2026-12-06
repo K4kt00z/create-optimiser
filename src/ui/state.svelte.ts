@@ -48,10 +48,14 @@ function rerun() {
   }
 }
 
+let loadSeq = 0;
+
 export async function loadFile(f: File): Promise<void> {
+  const seq = ++loadSeq;
   try {
     const bytes = new Uint8Array(await f.arrayBuffer());
     const schematic = await parseSchematic(bytes);
+    if (seq !== loadSeq) return;
     app.schematic = schematic;
     app.overrides = {};
     app.selected = undefined;
@@ -59,6 +63,7 @@ export async function loadFile(f: File): Promise<void> {
     app.fileName = f.name;
     rerun();
   } catch (e) {
+    if (seq !== loadSeq) return;
     app.schematic = undefined;
     app.report = undefined;
     app.selected = undefined;

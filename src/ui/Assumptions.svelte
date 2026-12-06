@@ -19,8 +19,11 @@
     const el = e.currentTarget as HTMLInputElement;
     const r = RANGE[kind];
     const v = el.valueAsNumber;
-    if (Number.isNaN(v)) return;
-    setOverride(kind, key, Math.min(r.max, Math.max(r.min, v)));
+    const cur = report.inputs.find((i) => i.kind === kind && i.key === key)?.value ?? 0;
+    const next = Number.isNaN(v) ? cur : Math.min(r.max, Math.max(r.min, v));
+    if (next !== cur) setOverride(kind, key, next);
+    // write the effective value back: Svelte will not re-set an unchanged value attribute
+    el.value = String(next);
   }
 </script>
 

@@ -15,12 +15,12 @@
       <tr><th scope="col">Machine</th><th scope="col">Position</th><th scope="col">RPM</th><th scope="col">Ops/min</th><th scope="col"><span title="Bottleneck">★</span></th></tr>
     </thead>
     <tbody>
-      {#each machines as m}
+      {#each machines as m (posKey(m.pos))}
         {@const k = posKey(m.pos)}
         <tr
           class:sel={app.selected === k}
           tabindex="0"
-          aria-selected={app.selected === k}
+          aria-current={app.selected === k ? "true" : undefined}
           onclick={() => toggle(k)}
           onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(k); } }}
         >
