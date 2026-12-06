@@ -132,8 +132,25 @@ describe('solveKinetics', () => {
     const { r } = solve([motor([0, 0, 0], 'east', 32), shaft([1, 0, 0], 'x'), motor([2, 0, 0], 'west', -64)]);
     expect(Array.from(r.rpm)).toEqual([64, 64, 64]);
     expect(r.conflicts.map((c) => c.kind)).toEqual(['sources_disagree']);
+    expect(r.conflicts[0].nodes).toEqual([2, 0]); // existing source, new source (it is also the contested node)
     expect(r.networks[0].status).toBe('ok');
     expect(r.networks[0].sources).toEqual([0, 2]);
+  });
+
+  it('a faster source re-sources a gearbox through a reversing face', () => {
+    // Slow side: motor 64 → small cog → large cog (-32) → shaft → gearbox entered from the west.
+    // Fast side: motor 48 north of the gearbox facing south. Under the old (west) source the north face reverses,
+    // so it conveys -48: same sign as -32, faster → takes over. Re-sourced to the north face, the gearbox is +48
+    // and its west output reverses again to -48 (Create's propagateNewSource sets the source before the speed).
+    const { g, r } = solve([
+      motor([0, 0, 0], 'east', 64), cog([1, 0, 0], 'x'), large([1, 1, 1], 'x'), shaft([2, 1, 1], 'x'),
+      { pos: [3, 1, 1], id: 'create:gearbox', props: { axis: 'y' } }, motor([3, 1, 0], 'south', 48),
+    ]);
+    expect(r.rpm[at(g, [3, 1, 1])]).toBe(48);
+    expect(r.rpm[at(g, [2, 1, 1])]).toBe(-48);
+    expect(r.rpm[at(g, [3, 1, 0])]).toBe(48);
+    expect(r.conflicts.filter((c) => c.kind !== 'sources_disagree')).toEqual([]);
+    expect(r.networks[0].status).toBe('ok');
   });
 
   it('isolated nodes are singleton networks', () => {

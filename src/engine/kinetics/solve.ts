@@ -4,6 +4,15 @@ import type { KEdge, KGraph, KNode } from './graph';
 import type { Source } from './sources';
 
 export interface Network { id: number; nodes: number[]; sources: number[]; status: 'ok' | 'no_source' | 'conflict' }
+/**
+ * `nodes` per kind:
+ * - opposite_direction / ratio_loop: the two neighbouring nodes where the clash was found (one node for a source
+ *   seeded against its network's direction); ratio_loop also covers rotation speed controllers whose cogs feed
+ *   each other without settling (then: the controller nodes).
+ * - sources_disagree: the source already driving the node, the new source, then the contested node where they
+ *   first met (omitted when it is the new source itself). One conflict per pair of sources.
+ * - over_max_speed: every node above maxRpm.
+ */
 export interface Conflict { kind: 'opposite_direction' | 'ratio_loop' | 'over_max_speed' | 'sources_disagree'; nodes: number[]; message: string }
 export interface KineticSolution {
   rpm: Float64Array;
@@ -85,8 +94,7 @@ export function solveKinetics(g: KGraph, sources: Source[], maxRpm = 256): Kinet
   function solveNetwork(net: Network, seeds: Seed[]) {
     const conflicts: Conflict[] = [];
     const seen = new Set<string>();
-    const add = (kind: Conflict['kind'], nodes: number[], message: string) => {
-      const key = `${kind}:${[...nodes].sort((a, b) => a - b).join(',')}`;
+    const add = (kind: Conflict['kind'], nodes: number[], message: string, key = `${kind}:${[...nodes].sort((a, b) => a - b).join(',')}`) => {
       if (seen.has(key)) return;
       seen.add(key);
       conflicts.push({ kind, nodes, message });
@@ -104,7 +112,7 @@ export function solveKinetics(g: KGraph, sources: Source[], maxRpm = 256): Kinet
           add('opposite_direction', [s], `${where(g, s)} turns at ${seed.rpm} rpm but the network drives it the opposite way (${cur} rpm).`);
           continue;
         }
-        add('sources_disagree', [origin[s], s], `${where(g, s)} generates ${seed.rpm} rpm but the network runs it at ${cur} rpm; the faster source wins.`);
+        disagree(origin[s], s, s, `${where(g, s)} generates ${seed.rpm} rpm but the network runs it at ${cur} rpm; the faster source wins.`);
         if (Math.abs(seed.rpm) <= Math.abs(cur)) continue;
       }
       rpm[s] = seed.rpm;
@@ -116,8 +124,9 @@ export function solveKinetics(g: KGraph, sources: Source[], maxRpm = 256): Kinet
         const a = queue[q];
         for (const e of g.edges[a]) {
           if (e.kind === 'controller') continue;
-          const cand = convey(a, e);
-          if (cand === undefined) continue;
+          const c = convey(a, e);
+          if (!c) continue;
+          const { cand, out } = c;
           const b = e.to;
           if (!assigned[b]) {
             set(b, cand, s, e);
@@ -131,14 +140,20 @@ export function solveKinetics(g: KGraph, sources: Source[], maxRpm = 256): Kinet
           } else if (origin[b] === s) {
             add('ratio_loop', [a, b], `A loop of gears through ${where(g, a)} and ${where(g, b)} asks for two speeds (${cand} vs ${cur} rpm).`);
           } else {
-            add('sources_disagree', [origin[b], s], `${where(g, origin[b])} and ${where(g, s)} drive ${where(g, b)} at different speeds (${cur} vs ${cand} rpm); the faster source wins.`);
+            disagree(origin[b], s, b, `${where(g, origin[b])} and ${where(g, s)} drive ${where(g, b)} at different speeds (${cur} vs ${cand} rpm); the faster source wins.`);
             if (Math.abs(cand) > Math.abs(cur)) {
-              set(b, cand, s, e);
+              // Create's propagateNewSource re-sources the neighbour first, then conveys: on its new source face
+              // the target's own modifier is 1, so the stored speed is `out`, not `cand` (which used the old face).
+              set(b, out, s, e);
               queue.push(b);
             }
           }
         }
       }
+    }
+
+    function disagree(prev: number, s: number, at: number, message: string) {
+      add('sources_disagree', at === s ? [prev, s] : [prev, s, at], message, `sources_disagree:${prev},${s}`);
     }
 
     net.sources = seeds.map((x) => x.node).sort((a, b) => a - b);
@@ -154,22 +169,28 @@ export function solveKinetics(g: KGraph, sources: Source[], maxRpm = 256): Kinet
     srcFace[b] = e.face && opposite(e.face);
   }
 
-  /** Speed conveyed from `a` to `e.to`; undefined when nothing is conveyed (powered clutch output). */
-  function convey(a: number, e: KEdge): number | undefined {
-    if (e.kind !== 'directional') return rpm[a] * e.ratio;
+  /**
+   * Speed conveyed from `a` to `e.to`: `cand` with the target's modifier on its current source face (for
+   * comparison), `out` with the target re-sourced to `a` (modifier 1). undefined when nothing is conveyed
+   * (powered clutch output).
+   */
+  function convey(a: number, e: KEdge): { cand: number; out: number } | undefined {
+    if (e.kind !== 'directional') return { cand: rpm[a] * e.ratio, out: rpm[a] * e.ratio };
     const face = e.face!;
     const from = axisMod(g.nodes[a], face, srcFace[a]);
     // The target's own modifier only matters once it is driven (else 1); see getRotationSpeedModifier.
     const to = assigned[e.to] ? axisMod(g.nodes[e.to], opposite(face), srcFace[e.to]) : 1;
     if (from === 0 || to === 0) return undefined;
-    return (rpm[a] * from) / to;
+    return { cand: (rpm[a] * from) / to, out: rpm[a] * from };
   }
 
   // Real sources first; then speed-controlled cogs, re-solving a cog's network whenever the speed its
-  // controller hands it changes (bounded, so controller cycles terminate).
+  // controller hands it changes. Seeds only ever get added (a driven controller stays driven), so this settles
+  // within controllerLinks.length + 1 passes; the bound and the conflict below are a defensive backstop.
   for (const net of networks) solveNetwork(net, realSeeds[net.id]);
   const virtualKey = networks.map(() => '');
-  for (let pass = 0; pass <= networks.length; pass++) {
+  let settled = false;
+  for (let pass = 0; pass <= controllerLinks.length + 1; pass++) {
     const virtual: Seed[][] = networks.map(() => []);
     for (const { controllerNode: c, cogNode: cog } of controllerLinks) {
       const target = g.nodes[c].block.nbt?.ScrollValue;
@@ -184,10 +205,19 @@ export function solveKinetics(g: KGraph, sources: Source[], maxRpm = 256): Kinet
       changed = true;
       solveNetwork(net, [...realSeeds[net.id], ...virtual[net.id]]);
     }
-    if (!changed) break;
+    if (!changed) { settled = true; break; }
   }
 
   const conflicts = netConflicts.flat();
+  if (!settled) {
+    const ctrls = controllerLinks.map((l) => l.controllerNode);
+    for (const l of controllerLinks) networks[networkOf[l.cogNode]].status = 'conflict';
+    conflicts.push({
+      kind: 'ratio_loop',
+      nodes: ctrls,
+      message: `Rotation speed controllers feed each other in a loop and their speeds did not settle (${ctrls.map((c) => where(g, c)).join(', ')}).`,
+    });
+  }
   const over: number[] = [];
   for (let i = 0; i < n; i++) if (Math.abs(rpm[i]) > maxRpm + EPS) over.push(i);
   if (over.length) {
