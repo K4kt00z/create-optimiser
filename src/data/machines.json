@@ -1,0 +1,38 @@
+{
+  "create:mechanical_press": {
+    "machine": "press",
+    "ref": "content/kinetics/press/PressingBehaviour.java"
+  },
+  "create:mechanical_mixer": {
+    "machine": "mixer",
+    "baseRecipeTicks": 100,
+    "ref": "content/kinetics/mixer/MechanicalMixerBlockEntity.java"
+  },
+  "create:millstone": {
+    "machine": "millstone",
+    "baseRecipeTicks": 100,
+    "ref": "content/kinetics/millstone/MillstoneBlockEntity.java"
+  },
+  "create:crushing_wheel": {
+    "machine": "crushing_wheel",
+    "baseRecipeTicks": 100,
+    "ref": "content/kinetics/crusher/CrushingWheelControllerBlockEntity.java"
+  },
+  "create:mechanical_saw": {
+    "machine": "saw",
+    "baseRecipeTicks": 50,
+    "ref": "content/kinetics/saw/SawBlockEntity.java"
+  },
+  "create:mechanical_drill": {
+    "machine": "drill",
+    "ref": "content/kinetics/drill/DrillBlockEntity.java"
+  },
+  "create:deployer": {
+    "machine": "deployer",
+    "ref": "content/kinetics/deployer/DeployerBlockEntity.java"
+  },
+  "create:encased_fan": {
+    "machine": "fan",
+    "ref": "content/kinetics/fan/EncasedFanBlockEntity.java"
+  }
+}
