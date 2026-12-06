@@ -1,3 +1,7 @@
+import type { MachineRate } from './machines/rates';
+import type { Conflict } from './kinetics/solve';
+import type { Source } from './kinetics/sources';
+
 export type Vec3 = [number, number, number];
 
 export interface BlockInstance {
@@ -20,3 +24,43 @@ export interface Warning {
 }
 
 export const posKey = (p: Vec3) => `${p[0]},${p[1]},${p[2]}`;
+
+/**
+ * One entry per kinetic block (graph node), in graph node order, so `Conflict.nodes` index into `blocks`.
+ * `rpm` is signed relative to the block's positive axis direction; `stress` is impact × |rpm| in SU.
+ * `network` is undefined for blocks that cannot rotate in v1 (unsupported blocks, the steam engine block).
+ */
+export interface BlockReport { pos: Vec3; id: string; network?: number; rpm?: number; stress?: number; overMax?: boolean }
+
+/** `id` is the solver's network id (ids are not contiguous when inert blocks were left out). */
+export interface NetworkReport {
+  id: number;
+  status: 'ok' | 'no_source' | 'conflict';
+  capacity: number;
+  used: number;
+  overstressed: boolean;
+  assumed: boolean;
+  /** `rpm` is what the source generates (signed). */
+  sources: { pos: Vec3; id: string; rpm: number; assumed: boolean }[];
+  /** With ≥2 modelled machines: the one with the lowest opsPerMin. */
+  bottleneck?: Vec3;
+}
+
+export interface MachineReport { pos: Vec3; id: string; network: number; rpm: number; rate: MachineRate | null; bottleneck: boolean }
+
+export interface AnalysisReport {
+  size: Vec3;
+  /** sorted desc by count, then by id */
+  materials: { id: string; count: number }[];
+  networks: NetworkReport[];
+  machines: MachineReport[];
+  blocks: BlockReport[];
+  /** ids neither in the kinetics table nor known non-kinetic (e.g. other mods' blocks); sorted like materials */
+  unknownBlocks: { id: string; count: number }[];
+  /** assumptions behind sources that are still assumed (not overridden, no NBT value) */
+  assumptions: NonNullable<Source['assumption']>[];
+  warnings: Warning[];
+  conflicts: Conflict[];
+  createVersion: '6.0.10';
+  maxRpm: 256;
+}
