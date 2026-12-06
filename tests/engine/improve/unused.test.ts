@@ -56,6 +56,26 @@ describe('unusedCheck', () => {
     expect(c[0].title).toBe('Remove 3 unused shafts/cogs at 5, 5, 5; 6, 5, 5; 7, 5, 5');
   });
 
+  it('shafts feeding an unsupported block (sequenced gearshift) give none', () => {
+    const { c } = check([
+      ...line(), shaft([1, 0, 1], 'z'), shaft([1, 0, 2], 'z'),
+      { pos: [1, 0, 3], id: 'create:sequenced_gearshift', props: { axis: 'z', vertical: 'false' } },
+      shaft([1, 0, 4], 'z'), { pos: [1, 0, 5], id: 'create:mechanical_press', props: { horizontal_facing: 'north' } },
+    ]);
+    expect(c).toEqual([]);
+  });
+
+  it('a shaft line running off the edge of the structure gives none', () => {
+    const { c } = check([...line(), ...[1, 2, 3, 4, 5, 6, 7].map((z) => shaft([1, 0, z], 'z'))]);
+    expect(c).toEqual([]);
+  });
+
+  it('a lone shaft gets a singular title', () => {
+    const { c } = check([...line(), shaft([1, 0, 1], 'z')]);
+    expect(c).toHaveLength(1);
+    expect(c[0].title).toBe('Remove 1 unused shaft/cog at 1, 0, 1');
+  });
+
   it('a motor→press line gives none', () => {
     const { c } = check(line());
     expect(c).toEqual([]);

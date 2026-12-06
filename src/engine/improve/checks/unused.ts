@@ -2,6 +2,7 @@ import type { Candidate, Check, Edit } from '../types';
 import { blockDef, isKnownNonKinetic, type BlockKind } from '../../data';
 import { posKey, type Vec3 } from '../../types';
 import { buildGraph } from '../../kinetics/graph';
+import { DIR_VEC, shaftFaces } from '../../kinetics/faces';
 
 const TRANSMISSION = new Set<BlockKind>([
   'shaft', 'cog', 'large_cog', 'encased_cog', 'encased_large_cog', 'gearbox', 'chain_drive',
@@ -16,22 +17,31 @@ const fmt = (p: Vec3) => `${p[0]}, ${p[1]}, ${p[2]}`;
 
 /**
  * Transmission parts (shafts, cogs, gearboxes, …) that lead nowhere. Anchors are non-transmission kinetic nodes and
- * transmission nodes face-adjacent to an unknown (addon) block. Non-anchor transmission leaves are pruned repeatedly;
+ * transmission nodes face-adjacent to an addon or unsupported block, or with a shaft face pointing out of the structure. Non-anchor transmission leaves are pruned repeatedly;
  * each connected group of pruned nodes is one candidate. A network with no anchor at all is one candidate whole.
  */
 export const unusedCheck: Check = (s) => {
   const g = buildGraph(s);
   const ids = new Map<string, string>();
   for (const b of s.blocks) if (!ids.has(posKey(b.pos))) ids.set(posKey(b.pos), b.id);
-  const unknownAt = (p: Vec3) => FACES.some((d) => {
+  /** an addon block or an unsupported (unmodelled) kinetic block on a face: it may take rotation from the node */
+  const opaqueAt = (p: Vec3) => FACES.some((d) => {
     const id = ids.get(posKey([p[0] + d[0], p[1] + d[1], p[2] + d[2]]));
-    return id !== undefined && blockDef(id) === undefined && !isKnownNonKinetic(id);
+    if (id === undefined) return false;
+    const def = blockDef(id);
+    return def ? def.kind === 'unsupported' : !isKnownNonKinetic(id);
+  });
+  /** a shaft face pointing out of the structure may drive something outside the schematic */
+  const exitsStructure = (i: number) => shaftFaces(g.nodes[i].block, g.nodes[i].def).some((f) => {
+    const p = g.nodes[i].block.pos;
+    const d = DIR_VEC[f];
+    return [p[0] + d[0], p[1] + d[1], p[2] + d[2]].some((v, k) => v < 0 || v >= s.size[k]);
   });
 
   const n = g.nodes.length;
   const adj: Set<number>[] = g.nodes.map((_, i) => new Set(g.edges[i].map((e) => e.to).filter((t) => t !== i)));
   const transmission = g.nodes.map((x) => TRANSMISSION.has(x.def.kind) || GAUGES.has(x.block.id));
-  const anchor = g.nodes.map((x, i) => !transmission[i] || unknownAt(x.block.pos));
+  const anchor = g.nodes.map((x, i) => !transmission[i] || opaqueAt(x.block.pos) || exitsStructure(i));
 
   // connected components (networks)
   const comp = new Array<number>(n).fill(-1);
@@ -88,7 +98,7 @@ export const unusedCheck: Check = (s) => {
     out.push({
       key: `unused:${posKey(group[0])}`,
       category: 'tidy',
-      title: `Remove ${group.length} unused shafts/cogs at ${listed}`,
+      title: `Remove ${group.length} unused ${group.length === 1 ? 'shaft/cog' : 'shafts/cogs'} at ${listed}`,
       detail: 'Connected to nothing that uses rotation. May be decorative or structural.',
       edits,
       blocks: group,
