@@ -162,12 +162,37 @@ describe('buildGraph: chain drives', () => {
 });
 
 describe('buildGraph: belts', () => {
-  it('belt group connects pulleys', () => {
+  it('belt group connects every segment to the controller', () => {
     const g = buildGraph(sch(belt([0, 0, 0], 3)));
     expect(edge(g, [0, 0, 0], [2, 0, 0])?.ratio).toBe(1);
     expect(edge(g, [2, 0, 0], [0, 0, 0])?.ratio).toBe(1);
-    expect(edge(g, [0, 0, 0], [1, 0, 0])).toBeUndefined();
+    expect(edge(g, [0, 0, 0], [1, 0, 0])?.ratio).toBe(1);
+    expect(edge(g, [1, 0, 0], [2, 0, 0])).toBeUndefined();
     expect(g.warnings).toEqual([]);
+  });
+
+  it('middle segment is in the same network as the pulleys', () => {
+    const g = buildGraph(sch(belt([0, 0, 0], 4)));
+    const seen = new Set<number>([node(g, [0, 0, 0])]);
+    const stack = [...seen];
+    while (stack.length) for (const e of g.edges[stack.pop()!]) if (!seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
+    expect(seen.size).toBe(4);
+  });
+
+  it('controller maps onto a non-belt block', () => {
+    // First belt fixes the offset; the second group's Controller maps onto a shaft.
+    const g = buildGraph(sch([...belt([0, 0, 0], 2), shaft([5, 0, 5], 'x'), ...belt([0, 0, 2], 2, { controller: abs([5, 0, 5]) })]));
+    expect(edge(g, [0, 0, 2], [1, 0, 2])).toBeUndefined();
+    expect(g.warnings.map((w) => w.code)).toEqual(['belt-incomplete']);
+  });
+
+  it('controller maps onto a belt of a different group', () => {
+    // Second group's Controller points at [0,0,0], whose own Controller is the first group's: not this group's.
+    const second = belt([0, 0, 2], 2, { controller: abs([1, 0, 0]) });
+    const g = buildGraph(sch([...belt([0, 0, 0], 2), ...second]));
+    expect(edge(g, [1, 0, 0], [0, 0, 2])).toBeUndefined();
+    expect(edge(g, [1, 0, 0], [1, 0, 2])).toBeUndefined();
+    expect(g.warnings.map((w) => w.code)).toEqual(['belt-incomplete']);
   });
 
   it('accepts a legacy {X,Y,Z} Controller and a controller in the middle of the group', () => {

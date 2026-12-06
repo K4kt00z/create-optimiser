@@ -214,7 +214,7 @@ export function buildGraph(s: Schematic): KGraph {
     }
   }
 
-  // Belts: group segments by controller; every pulley links to the controller with ratio 1
+  // Belts: group segments by controller; every segment links to the controller with ratio 1
   // (BeltBlockEntity.propagateRotationTo returns 1 between segments with the same controller).
   const beltNodes = nodes.filter((n) => n.block.id === BELT);
   const { offset, warnings: offsetWarnings } = beltWorldOffset(beltNodes.map((n) => n.block));
@@ -235,12 +235,12 @@ export function buildGraph(s: Schematic): KGraph {
     if (!offset) { incomplete('no belt controller in the schematic'); continue; }
     const ci = byPos.get(posKey(sub(g.controller, offset)));
     if (ci === undefined || nodes[ci].block.id !== BELT) { incomplete('controller outside the schematic'); continue; }
+    const own = readBlockPos(nodes[ci].block.nbt?.Controller);
+    if (!own || posKey(own) !== posKey(g.controller)) { incomplete('controller position holds a different belt'); continue; }
     const len = nodes[ci].block.nbt?.Length;
     if (typeof len !== 'number' || g.members.length !== len) { incomplete(`${g.members.length} of ${String(len)} segments`); continue; }
-    for (const m of g.members) {
-      const part = m.block.props.part;
-      if (m.i !== ci && (part === 'start' || part === 'end' || part === 'pulley')) link(ci, m.i, 1);
-    }
+    // Every segment, middle ones included, so the whole belt is one network rather than isolated no-source nodes.
+    for (const m of g.members) if (m.i !== ci) link(ci, m.i, 1);
   }
 
   return { nodes, edges, byPos, warnings };
