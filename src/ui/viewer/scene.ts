@@ -425,7 +425,9 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
     const r = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
-    const hit = raycaster.intersectObjects(world.children, false).find((h) => h.instanceId !== undefined);
+    // In network/status modes non-kinetic blocks are translucent grey: clicks go through them to kinetic blocks.
+    const hit = raycaster.intersectObjects(world.children, false)
+      .find((h) => h.instanceId !== undefined && (h.object as THREE.Mesh).material !== greyMat);
     const g = hit && meshGroup.get(hit.object);
     pickCb?.(g ? posKey(blocks[g.idx[hit.instanceId!]].pos) : undefined);
   };

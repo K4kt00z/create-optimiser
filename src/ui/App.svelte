@@ -3,6 +3,7 @@
   import ReportTabs from './ReportTabs.svelte';
   import Credits from './Credits.svelte';
   import Viewer from './Viewer.svelte';
+  import Selection from './Selection.svelte';
   import { app } from './state.svelte';
 </script>
 
@@ -14,7 +15,7 @@
   <DropZone />
   {#if app.report}
     <div class="layout">
-      <Viewer />
+      <div class="left"><Viewer /><Selection /></div>
       <div class="report"><ReportTabs /></div>
     </div>
   {/if}
@@ -28,6 +29,7 @@
   h1 { margin: 0; font-size: 1.5rem; }
   .file { color: #566; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; flex: 1; }
+  .left { min-width: 0; display: flex; flex-direction: column; gap: 0.5rem; }
   .report { min-width: 0; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
 </style>
