@@ -19,6 +19,8 @@ export interface ViewerScene {
    */
   setBlocks(blocks: ViewerBlock[], mode: ViewMode, networks?: NetworkReport[]): void;
   setSelected(key?: string): void;
+  /** Outlines the blocks at these posKeys (an Improve suggestion's blocks) in the highlight colour; [] clears. */
+  setHighlight(keys: string[]): void;
   /** Called with the clicked block's posKey, or undefined when the click hit nothing. */
   onPick(cb: (key?: string) => void): void;
   dispose(): void;
@@ -37,6 +39,7 @@ const STATUS_COLOUR = { bad: '#d93a3a', idle: '#8a8f96', ok: '#3aa856' } as cons
 const NON_KINETIC = '#9aa0a8';
 const BOTTLENECK = '#f2c200';
 const SELECTED = '#ff3fb4';
+const HIGHLIGHT = '#00c8e6';
 
 /** Deterministic, well-spread colour for a network id. */
 export function networkColour(id: number): THREE.Color {
@@ -229,6 +232,9 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
   selectedBox.renderOrder = 11;
   selectedBox.visible = false;
   scene.add(selectedBox);
+  const highlightMat = new THREE.LineBasicMaterial({ color: HIGHLIGHT, depthTest: false, transparent: true });
+  const highlights = new THREE.Group();
+  scene.add(highlights);
 
   // --- layout -----------------------------------------------------------------------------------------------------
   let blocks: ViewerBlock[] = [];
@@ -466,6 +472,18 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
       if (p) selectedBox.position.set(p[0] + 0.5, p[1] + 0.5, p[2] + 0.5);
       requestRender();
     },
+    setHighlight(keys) {
+      for (const o of highlights.children.slice()) highlights.remove(o);
+      for (const k of keys) {
+        const p = parseKey(k);
+        if (!p) continue;
+        const box = new THREE.LineSegments(outlineGeo, highlightMat);
+        box.position.set(p[0] + 0.5, p[1] + 0.5, p[2] + 0.5);
+        box.renderOrder = 10;
+        highlights.add(box);
+      }
+      requestRender();
+    },
     onPick(cb) {
       pickCb = cb;
     },
@@ -486,6 +504,7 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
       outlineGeo.dispose();
       bottleneckMat.dispose();
       selectedMat.dispose();
+      highlightMat.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       pickCb = undefined;

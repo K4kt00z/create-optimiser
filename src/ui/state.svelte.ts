@@ -10,11 +10,14 @@ export interface AppState {
   selected?: string;
   error?: string;
   fileName?: string;
+  /** the loaded file's original bytes (the improve worker reads them; the download edits them) */
+  bytes?: Uint8Array;
 }
 
 // Schematics can be large; keep them out of the deep reactive proxy.
 let schematicRaw = $state.raw<Schematic | undefined>(undefined);
-const inner: Omit<AppState, 'schematic'> = $state({ overrides: {} });
+let bytesRaw = $state.raw<Uint8Array | undefined>(undefined);
+const inner: Omit<AppState, 'schematic' | 'bytes'> = $state({ overrides: {} });
 export const app: AppState = {
   get schematic() { return schematicRaw; },
   set schematic(v) { schematicRaw = v; },
@@ -28,6 +31,8 @@ export const app: AppState = {
   set error(v) { inner.error = v; },
   get fileName() { return inner.fileName; },
   set fileName(v) { inner.fileName = v; },
+  get bytes() { return bytesRaw; },
+  set bytes(v) { bytesRaw = v; },
 };
 
 const ERRORS: Record<string, string> = {
@@ -57,6 +62,7 @@ export async function loadFile(f: File): Promise<void> {
     const schematic = await parseSchematic(bytes);
     if (seq !== loadSeq) return;
     app.schematic = schematic;
+    app.bytes = bytes;
     app.overrides = {};
     app.selected = undefined;
     app.error = undefined;
@@ -65,6 +71,7 @@ export async function loadFile(f: File): Promise<void> {
   } catch (e) {
     if (seq !== loadSeq) return;
     app.schematic = undefined;
+    app.bytes = undefined;
     app.report = undefined;
     app.selected = undefined;
     app.error = e instanceof SchematicError ? (ERRORS[e.code] ?? ERRORS['not-nbt']) : ERRORS['not-nbt'];

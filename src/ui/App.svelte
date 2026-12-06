@@ -5,6 +5,14 @@
   import Viewer from './Viewer.svelte';
   import Selection from './Selection.svelte';
   import { app } from './state.svelte';
+  import { startImprove } from './improve.svelte';
+  import { untrack } from 'svelte';
+
+  // A new report (new file or an Assumptions edit) restarts the improvement checks, cancelling the previous run.
+  $effect(() => {
+    void app.report;
+    untrack(startImprove);
+  });
 </script>
 
 <main>

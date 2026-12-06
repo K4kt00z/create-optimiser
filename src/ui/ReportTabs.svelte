@@ -4,9 +4,10 @@
   import Materials from './Materials.svelte';
   import Warnings from './Warnings.svelte';
   import Assumptions from './Assumptions.svelte';
+  import Improve from './Improve.svelte';
   import { app } from './state.svelte';
 
-  const tabs = ['Overview', 'Machines', 'Materials', 'Warnings', 'Assumptions'] as const;
+  const tabs = ['Overview', 'Machines', 'Materials', 'Warnings', 'Assumptions', 'Improve'] as const;
   let active = $state<(typeof tabs)[number]>('Overview');
 
   const warnCount = $derived(
@@ -47,7 +48,8 @@
   {:else if active === 'Machines'}<Machines />
   {:else if active === 'Materials'}<Materials />
   {:else if active === 'Warnings'}<Warnings />
-  {:else}<Assumptions />{/if}
+  {:else if active === 'Assumptions'}<Assumptions />
+  {:else}<Improve />{/if}
 </div>
 
 <style>
