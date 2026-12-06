@@ -1,0 +1,394 @@
+{
+  "create:adjustable_chain_gearshift": {
+    "side": "woc/adjustable_chain_gearshift.png",
+    "color": "#5a4434"
+  },
+  "create:andesite_casing": {
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:andesite_encased_cogwheel": {
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:andesite_encased_large_cogwheel": {
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:andesite_encased_shaft": {
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:andesite_funnel": {
+    "side": "woc/funnel/andesite_funnel.png",
+    "color": "#575756"
+  },
+  "create:basin": {
+    "side": "woc/basin.png",
+    "color": "#222222"
+  },
+  "create:belt": {
+    "side": "woc/belt.png",
+    "color": "#47301f"
+  },
+  "create:blaze_burner": {
+    "color": "#4a3a30"
+  },
+  "create:brass_casing": {
+    "side": "woc/brass_casing.png",
+    "color": "#856232"
+  },
+  "create:brass_encased_cogwheel": {
+    "side": "woc/brass_casing.png",
+    "color": "#856232"
+  },
+  "create:brass_encased_large_cogwheel": {
+    "side": "woc/brass_casing.png",
+    "color": "#856232"
+  },
+  "create:brass_encased_shaft": {
+    "side": "woc/brass_casing.png",
+    "color": "#856232"
+  },
+  "create:brass_funnel": {
+    "side": "woc/funnel/brass_funnel.png",
+    "color": "#74613d"
+  },
+  "create:chain_conveyor": {
+    "color": "#6b6f73"
+  },
+  "create:chute": {
+    "side": "woc/chute.png",
+    "color": "#535555"
+  },
+  "create:clockwork_bearing": {
+    "top": "woc/bearing_top.png",
+    "side": "woc/clockwork_bearing_side.png",
+    "color": "#7e6641"
+  },
+  "create:clutch": {
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:cogwheel": {
+    "side": "woc/cogwheel.png",
+    "color": "#735733"
+  },
+  "create:copper_backtank": {
+    "side": "woc/copper_backtank.png",
+    "color": "#926147"
+  },
+  "create:copper_casing": {
+    "side": "woc/copper_casing.png",
+    "color": "#946249"
+  },
+  "create:copper_valve_handle": {
+    "color": "#c27a58"
+  },
+  "create:creative_motor": {
+    "side": "woc/creative_motor.png",
+    "color": "#832a71"
+  },
+  "create:crushing_wheel": {
+    "side": "woc/crushing_wheel_plates.png",
+    "color": "#5b5b5d"
+  },
+  "create:cuckoo_clock": {
+    "side": "woc/cuckoo_clock.png",
+    "color": "#4f3e25"
+  },
+  "create:deployer": {
+    "side": "woc/deployer.png",
+    "color": "#bfa54a"
+  },
+  "create:depot": {
+    "top": "woc/depot_top.png",
+    "side": "woc/depot_side.png",
+    "color": "#6b6051"
+  },
+  "create:display_board": {
+    "top": "woc/flap_display_top.png",
+    "side": "woc/flap_display_side.png",
+    "color": "#414141"
+  },
+  "create:elevator_pulley": {
+    "side": "woc/elevator_pulley.png",
+    "color": "#554b34"
+  },
+  "create:encased_chain_drive": {
+    "side": "woc/encased_chain_drive.png",
+    "color": "#574836"
+  },
+  "create:encased_fan": {
+    "side": "woc/fan_casing.png",
+    "color": "#7e7e7e"
+  },
+  "create:fluid_tank": {
+    "top": "woc/fluid_tank_top.png",
+    "side": "woc/fluid_tank.png",
+    "color": "#c07353"
+  },
+  "create:fluid_valve": {
+    "side": "woc/fluid_valve.png",
+    "color": "#915f4c"
+  },
+  "create:flywheel": {
+    "side": "woc/flywheel.png",
+    "color": "#8d7649"
+  },
+  "create:gantry_carriage": {
+    "color": "#8f9296"
+  },
+  "create:gantry_shaft": {
+    "side": "woc/gantry_shaft.png",
+    "color": "#580f0f"
+  },
+  "create:gearbox": {
+    "top": "woc/gearbox_top.png",
+    "side": "woc/andesite_casing.png",
+    "bottom": "woc/gearbox_top.png",
+    "color": "#6b5d4c"
+  },
+  "create:gearshift": {
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:hand_crank": {
+    "color": "#8b6b4a"
+  },
+  "create:hose_pulley": {
+    "side": "woc/hose_pulley.png",
+    "color": "#a46148"
+  },
+  "create:item_vault": {
+    "top": "woc/vault/vault_top_small.png",
+    "side": "woc/vault/vault_side_small.png",
+    "bottom": "woc/vault/vault_bottom_small.png",
+    "color": "#475783"
+  },
+  "create:large_cogwheel": {
+    "side": "woc/large_cogwheel.png",
+    "color": "#6e5432"
+  },
+  "create:large_water_wheel": {
+    "side": "woc/waterwheel_metal.png",
+    "color": "#3b3b3b"
+  },
+  "create:mechanical_arm": {
+    "side": "woc/mechanical_arm_side.png",
+    "color": "#90773e"
+  },
+  "create:mechanical_bearing": {
+    "top": "woc/bearing_top.png",
+    "side": "woc/mechanical_bearing_side.png",
+    "color": "#696157"
+  },
+  "create:mechanical_crafter": {
+    "side": "woc/crafter_side.png",
+    "color": "#9d7e42"
+  },
+  "create:mechanical_drill": {
+    "top": "woc/mechanical_drill_top.png",
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:mechanical_mixer": {
+    "top": "woc/machine_base_top.png",
+    "side": "woc/mixer_base_side.png",
+    "color": "#695f53"
+  },
+  "create:mechanical_piston": {
+    "side": "woc/andesite_casing_piston.png",
+    "bottom": "woc/piston_bottom.png",
+    "color": "#635e57"
+  },
+  "create:mechanical_press": {
+    "top": "woc/mechanical_press_top.png",
+    "side": "woc/mechanical_press_side.png",
+    "bottom": "woc/mechanical_press_bottom.png",
+    "color": "#695c4c"
+  },
+  "create:mechanical_pump": {
+    "side": "woc/pump.png",
+    "color": "#a7928b"
+  },
+  "create:mechanical_saw": {
+    "top": "woc/mechanical_saw_top.png",
+    "side": "woc/andesite_casing.png",
+    "color": "#6b5d4c"
+  },
+  "create:metal_girder_encased_shaft": {
+    "side": "woc/girder.png",
+    "color": "#4a4a4a"
+  },
+  "create:millstone": {
+    "side": "woc/millstone.png",
+    "color": "#71604d"
+  },
+  "create:mysterious_cuckoo_clock": {
+    "side": "woc/cuckoo_clock.png",
+    "color": "#4f3e25"
+  },
+  "create:netherite_backtank": {
+    "side": "woc/netherite_backtank.png",
+    "color": "#583736"
+  },
+  "create:powered_shaft": {
+    "top": "woc/axis_top.png",
+    "side": "woc/axis.png",
+    "color": "#6a6a69"
+  },
+  "create:rope_pulley": {
+    "side": "woc/rope_pulley.png",
+    "color": "#6c6a67"
+  },
+  "create:rotation_speed_controller": {
+    "top": "woc/rotation_speed_controller_top.png",
+    "side": "woc/rotation_speed_controller.png",
+    "color": "#654d2b"
+  },
+  "create:sequenced_gearshift": {
+    "side": "woc/sequenced_gearshift.png",
+    "color": "#5d3d1e"
+  },
+  "create:shaft": {
+    "top": "woc/axis_top.png",
+    "side": "woc/axis.png",
+    "color": "#6a6a69"
+  },
+  "create:speedometer": {
+    "side": "woc/gauge.png",
+    "color": "#6b665d"
+  },
+  "create:steam_engine": {
+    "side": "woc/engine.png",
+    "color": "#b8694c"
+  },
+  "create:sticky_mechanical_piston": {
+    "side": "woc/andesite_casing_piston.png",
+    "bottom": "woc/piston_bottom.png",
+    "color": "#635e57"
+  },
+  "create:stressometer": {
+    "side": "woc/gauge.png",
+    "color": "#6b665d"
+  },
+  "create:turntable": {
+    "color": "#7a5a3c"
+  },
+  "create:water_wheel": {
+    "side": "woc/waterwheel_metal.png",
+    "color": "#3b3b3b"
+  },
+  "create:weighted_ejector": {
+    "top": "woc/weighted_ejector_top.png",
+    "side": "woc/weighted_ejector_casing.png",
+    "color": "#595248"
+  },
+  "create:windmill_bearing": {
+    "side": "woc/windmill_bearing_side.png",
+    "color": "#5f5f5f"
+  },
+  "minecraft:andesite": {
+    "side": "bw/stone/andesite1.png",
+    "color": "#888889"
+  },
+  "minecraft:birch_log": {
+    "top": "bw/log/birch_log_top1.png",
+    "side": "bw/log/birch_log1.png",
+    "bottom": "bw/log/birch_log_top1.png",
+    "color": "#d5d3ce"
+  },
+  "minecraft:birch_planks": {
+    "side": "bw/planks/birch/birch_planks1.png",
+    "color": "#bfad79"
+  },
+  "minecraft:cobblestone": {
+    "side": "bw/stone/cobblestone.png",
+    "color": "#807f80"
+  },
+  "minecraft:copper_block": {
+    "side": "bw/copper/copper_block1.png",
+    "color": "#c16c50"
+  },
+  "minecraft:dark_oak_log": {
+    "top": "bw/log/dark_oak_log_top.png",
+    "side": "bw/log/dark_oak_log.png",
+    "bottom": "bw/log/dark_oak_log_top.png",
+    "color": "#3c2f1a"
+  },
+  "minecraft:dark_oak_planks": {
+    "side": "bw/planks/dark_oak/dark_oak_planks1.png",
+    "color": "#422a14"
+  },
+  "minecraft:deepslate": {
+    "side": "bw/stone/deepslate.png",
+    "color": "#505053"
+  },
+  "minecraft:diorite": {
+    "side": "bw/stone/diorite1.png",
+    "color": "#bdbcbd"
+  },
+  "minecraft:dirt": {
+    "side": "bw/dirt/dirt1.png",
+    "color": "#866043"
+  },
+  "minecraft:glass": {
+    "side": "bw/glass.png",
+    "color": "#add5db"
+  },
+  "minecraft:granite": {
+    "side": "bw/stone/granite1.png",
+    "color": "#966856"
+  },
+  "minecraft:grass_block": {
+    "side": "bw/grass_block/grass_block_side.png",
+    "bottom": "bw/dirt/dirt1.png",
+    "color": "#6b9a3a"
+  },
+  "minecraft:gravel": {
+    "color": "#837f7e"
+  },
+  "minecraft:iron_block": {
+    "side": "bw/iron_block1.png",
+    "color": "#d6d6d6"
+  },
+  "minecraft:lava": {
+    "color": "#d4580f"
+  },
+  "minecraft:oak_log": {
+    "top": "bw/log/oak_log_top.png",
+    "side": "bw/log/oak_log.png",
+    "bottom": "bw/log/oak_log_top.png",
+    "color": "#6d5533"
+  },
+  "minecraft:oak_planks": {
+    "side": "bw/planks/oak/oak_planks1.png",
+    "color": "#a1814e"
+  },
+  "minecraft:sand": {
+    "side": "bw/sand/sand1.png",
+    "color": "#dbcfa3"
+  },
+  "minecraft:spruce_log": {
+    "top": "bw/log/spruce_log_top.png",
+    "side": "bw/log/spruce_log.png",
+    "bottom": "bw/log/spruce_log_top.png",
+    "color": "#3b2611"
+  },
+  "minecraft:spruce_planks": {
+    "side": "bw/planks/spruce/spruce_planks1.png",
+    "color": "#725430"
+  },
+  "minecraft:stone": {
+    "side": "bw/stone/stone1.png",
+    "color": "#818181"
+  },
+  "minecraft:stone_bricks": {
+    "side": "bw/stone/stone_bricks1.png",
+    "color": "#7a7a7b"
+  },
+  "minecraft:water": {
+    "color": "#3f76e4"
+  }
+}
