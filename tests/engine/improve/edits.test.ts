@@ -103,4 +103,34 @@ describe('applyEdits', () => {
     ]);
     expect(out.blocks).toEqual([{ pos: [3, 1, 2], id: 'create:creative_motor', props: { facing: 'west' }, nbt: { ScrollValue: 8 } }]);
   });
+
+  it('many edits (indexed lookup): removals, duplicates and later edits agree with the scan path', () => {
+    const blocks: Schematic['blocks'] = [];
+    for (let x = 0; x < 30; x++) blocks.push({ pos: [x, 0, 0], id: 'create:shaft', props: { axis: 'x' } });
+    blocks.push({ pos: [5, 0, 0], id: 'create:cogwheel', props: { axis: 'x' } }); // duplicate position, second entry
+    const s: Schematic = { size: [30, 1, 1], blocks };
+    const before = structuredClone(s);
+    const edits: Parameters<typeof applyEdits>[1] = [];
+    for (let x = 10; x < 30; x++) edits.push({ kind: 'remove-block', pos: [x, 0, 0] });
+    edits.push({ kind: 'remove-block', pos: [5, 0, 0] }); // first entry at 5,0,0
+    edits.push({ kind: 'set-block', pos: [5, 0, 0], id: 'create:large_cogwheel', props: { axis: 'x' }, keepNbt: false }); // the duplicate
+    edits.push({ kind: 'set-nbt-int', pos: [0, 0, 0], tag: 'X', value: 3 });
+    expect(edits.length).toBeGreaterThan(16);
+    const out = applyEdits(s, edits);
+    expect(out.blocks.map((b) => `${b.pos[0]}:${b.id}`)).toEqual([
+      '0:create:shaft', '1:create:shaft', '2:create:shaft', '3:create:shaft', '4:create:shaft', '6:create:shaft',
+      '7:create:shaft', '8:create:shaft', '9:create:shaft', '5:create:large_cogwheel',
+    ]);
+    expect(out.blocks[0].nbt).toEqual({ X: 3 });
+    expect(() => applyEdits(s, [...edits, { kind: 'remove-block', pos: [20, 0, 0] }])).toThrow('edit target missing at 20,0,0');
+    expect(s).toEqual(before);
+  });
+
+  it('untouched blocks are shared with the input, edited ones are new objects', () => {
+    const s = make();
+    const out = applyEdits(s, [{ kind: 'set-nbt-int', pos: [3, 1, 2], tag: 'ScrollValue', value: 8 }]);
+    expect(out.blocks[0]).toBe(s.blocks[0]);
+    expect(out.blocks[2]).not.toBe(s.blocks[2]);
+    expect(s.blocks[2].nbt).toEqual({ ScrollValue: 16 });
+  });
 });

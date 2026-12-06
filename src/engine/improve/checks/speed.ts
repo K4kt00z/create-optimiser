@@ -1,4 +1,4 @@
-import type { Candidate, Check, Edit } from '../types';
+import type { Candidate, Check, Edit, VerifyResult } from '../types';
 import { analyze } from '../../analyze';
 import { buildGraph } from '../../kinetics/graph';
 import { posKey, type AnalysisReport, type NetworkReport, type Schematic, type Vec3 } from '../../types';
@@ -17,6 +17,12 @@ const MARGIN_WARNING = "Kept 10% spare because this network's capacity is assume
 /** Fill limit of a network: 100%, or 90% when its capacity is assumed. */
 const limitOf = (n: NetworkReport) => (n.assumed ? 0.9 : 1);
 
+/**
+ * The verification each speed candidate passed (same schematic, report, edits, overrides and opts), so the suggestion
+ * runner can reuse its effect instead of analysing again.
+ */
+export const speedVerified = new WeakMap<Candidate, VerifyResult>();
+
 const setScroll = (pos: Vec3, value: number): Edit[] => [{ kind: 'set-nbt-int', pos, tag: 'ScrollValue', value }];
 
 interface Target { pos: Vec3; motor: boolean; value: number }
@@ -26,7 +32,7 @@ interface Target { pos: Vec3; motor: boolean; value: number }
  * computeStress). Returns, per network id, the pool's member networks and its key: the lowest posKey over all blocks
  * of all its networks.
  */
-function pools(s: Schematic, report: AnalysisReport): Map<number, { members: Set<number>; key: string }> {
+export function pools(s: Schematic, report: AnalysisReport): Map<number, { members: Set<number>; key: string }> {
   const netAt = new Map<string, number>();
   for (const b of report.blocks) if (b.network !== undefined && !netAt.has(posKey(b.pos))) netAt.set(posKey(b.pos), b.network);
   const parent = new Map<number, number>();
@@ -130,11 +136,13 @@ export const speedCheck: Check = (s, report, overrides?: Overrides) => {
       !affected.has(n.id) || (!n.overstressed && fill(n) <= limitOf(n) + FILL_TOL));
 
     let found: number | undefined;
+    let verified: VerifyResult | undefined;
     let margin = false;
     for (let v = Math.min(bound, fix ? c - 1 : MAX_RPM), i = 0; i < ATTEMPTS && (fix ? v >= 1 : v > c); v--, i++) {
       const res = verify(s, report, setScroll(t.pos, sign * v), overrides, opts);
       if (!res.ok || !fits(res.after)) continue;
       found = v;
+      verified = res;
       margin = res.after.networks.some((n) => affected.has(n.id) && n.assumed);
       break;
     }
@@ -159,6 +167,7 @@ export const speedCheck: Check = (s, report, overrides?: Overrides) => {
     };
     if (opts) cand.opts = opts;
     if (margin) cand.warnings = [MARGIN_WARNING];
+    speedVerified.set(cand, verified!);
     out.push(cand);
   }
   return out;

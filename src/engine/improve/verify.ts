@@ -111,6 +111,26 @@ function schematicIndex(s: Schematic): Map<string, BlockInstance> {
   return x;
 }
 
+/**
+ * True when `after` is `before` with some addressed blocks removed and only addressed blocks changed, block by block
+ * in order (after positions + `shift` = before positions). False means "not shown", not "changed".
+ */
+function unchangedInStep(before: BlockInstance[], after: BlockInstance[], shift: Vec3, addressed: Set<string>): boolean {
+  let j = 0;
+  const unshifted = shift[0] === 0 && shift[1] === 0 && shift[2] === 0;
+  for (const b of before) {
+    const a = after[j];
+    if (a === b && unshifted) { j++; continue; }
+    if (a && a.pos[0] + shift[0] === b.pos[0] && a.pos[1] + shift[1] === b.pos[1] && a.pos[2] + shift[2] === b.pos[2]) {
+      j++;
+      if (!sameBlock(a, b) && !addressed.has(posKey(b.pos))) return false;
+      continue;
+    }
+    if (!addressed.has(posKey(b.pos))) return false; // missing here: only an addressed (removed) block may be
+  }
+  return j === after.length;
+}
+
 function indexBy<T>(items: T[], key: (t: T) => string): Map<string, T> {
   const m = new Map<string, T>();
   for (const t of items) {
@@ -248,15 +268,20 @@ export function verify(
   }
 
   // Rule: unrelated blocks (compared on the schematics, so non-kinetic blocks and NBT count too).
-  let unrelated = false;
-  const beforeIdx = schematicIndex(before);
-  const afterIdx = indexBy(afterSchematic.blocks, (b) => bKey(b.pos));
-  for (const [key, b] of beforeIdx) {
-    if (addressed.has(key)) continue;
-    const a = afterIdx.get(key);
-    if (!a || !sameBlock(a, b)) { unrelated = true; break; }
+  // Fast path first (large builds): applyEdits keeps block order, so the after list is the before list minus removed
+  // blocks; walk both in step. Only when it cannot confirm "nothing unrelated changed" run the full position match.
+  let unrelated = !unchangedInStep(before.blocks, afterSchematic.blocks, shift, addressed);
+  if (unrelated) {
+    unrelated = false;
+    const beforeIdx = schematicIndex(before);
+    const afterIdx = indexBy(afterSchematic.blocks, (b) => bKey(b.pos));
+    for (const [key, b] of beforeIdx) {
+      if (addressed.has(key)) continue;
+      const a = afterIdx.get(key);
+      if (!a || !sameBlock(a, b)) { unrelated = true; break; }
+    }
+    if (!unrelated) for (const key of afterIdx.keys()) if (!addressed.has(key) && !beforeIdx.has(key)) { unrelated = true; break; }
   }
-  if (!unrelated) for (const key of afterIdx.keys()) if (!addressed.has(key) && !beforeIdx.has(key)) { unrelated = true; break; }
 
   if (overstress) reasons.push('overstresses a network');
   if (overMax) reasons.push('exceeds 256 RPM');
