@@ -1,0 +1,36 @@
+{
+  "name": "create-optimiser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e": "playwright test --trace off",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit",
+    "fixtures": "tsx tests/fixtures-src/fixtures.ts",
+    "textures": "tsx scripts/fetch-textures.ts"
+  },
+  "dependencies": {
+    "nbtify": "^2.2.0",
+    "svelte": "^5.60.2",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^22.20.7",
+    "@types/pngjs": "^6.0.5",
+    "@types/three": "^0.187.0",
+    "fflate": "^0.8.3",
+    "pngjs": "^7.0.0",
+    "svelte-check": "^4.7.9",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}
