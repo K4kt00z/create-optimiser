@@ -33,7 +33,8 @@ v1 only analyses. It never writes a modified schematic (that is v2).
 - Showing a confident number that is wrong. Anything based on an assumption is labelled
   as such; unknown blocks are listed, never guessed.
 - Uploading the player's file anywhere. Everything stays on their machine.
-- Bundling Minecraft or Create textures/assets (not redistributable).
+- Bundling Mojang or Create assets (textures, models — not redistributable). Only
+  openly licensed third-party textures (see UI) are bundled.
 
 ## Constraints
 
@@ -136,7 +137,14 @@ The **slowest machine per network** is flagged. No cross-machine item flow.
   (table: machine, RPM, rate, bottleneck flag), **Materials** (block counts),
   **Warnings** (unknown blocks, assumptions, conflicts).
 - Clicking a block in 3D or a row selects the other.
-- No textures; optional resource-pack loading is a later feature.
+- Textures (user decision, 2026-12-06): Create blocks use textures from
+  **Create: World of Color** (MIT, by gracedatgirl,
+  github.com/soapinamicrowave/createworldofcolor) with its licence notice and credit shipped
+  in the site and repo. Create's own models are All Rights Reserved, so shapes are our own
+  simple geometry (full cubes, thin shafts, flat cog discs, etc.) with those textures
+  applied. Vanilla blocks and any Create block the pack lacks use flat colours (Mojang and
+  PACP textures are not redistributable). A colour-only mode stays available (colour by
+  network / status). Loading the player's own resource pack is a later feature.
 
 ### Testing
 
