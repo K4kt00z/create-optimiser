@@ -82,17 +82,20 @@ export async function parseSchematic(bytes: Uint8Array): Promise<Schematic> {
   });
 
   const out: BlockInstance[] = [];
+  let skipped = 0; // malformed entries: not a compound, bad pos, or a state index outside the palette
   for (const b of blocks) {
-    if (!isObj(b)) continue;
+    if (!isObj(b)) { skipped++; continue; }
     const pos = vec3(b.pos);
     const state = states[Number(toPlain(b.state))];
-    if (!pos || !state || IGNORED.has(state.id)) continue;
+    if (!pos || !state) { skipped++; continue; }
+    if (IGNORED.has(state.id)) continue;
     const inst: BlockInstance = { pos, id: state.id, props: { ...state.props } };
     if (isObj(b.nbt)) inst.nbt = toPlain(b.nbt) as Record<string, unknown>;
     out.push(inst);
   }
 
   const schematic: Schematic = { size, blocks: out };
+  if (skipped > 0) schematic.skipped = skipped;
   if (typeof toPlain(root.DataVersion) === 'number') schematic.dataVersion = toPlain(root.DataVersion) as number;
   return schematic;
 }

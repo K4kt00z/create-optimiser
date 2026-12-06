@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { write } from 'nbtify';
+import { write, Int32 } from 'nbtify';
 import { parseSchematic, SchematicError } from '../../src/engine/nbt/parse';
 import { buildStructureNbt } from '../helpers/structure';
 
@@ -93,5 +93,27 @@ describe('parseSchematic', () => {
   it('rejects other nbt as not-structure', async () => {
     const bytes = await write({ hello: 'world' }, { rootName: '', compression: 'gzip' });
     expect(await code(parseSchematic(bytes))).toBe('not-structure');
+  });
+
+  it('counts malformed block entries (bad pos, state outside the palette) as skipped', async () => {
+    const bytes = await write({
+      size: [new Int32(2), new Int32(1), new Int32(1)],
+      palette: [{ Name: 'minecraft:stone' }, { Name: 'minecraft:air' }],
+      blocks: [
+        { pos: [new Int32(0), new Int32(0), new Int32(0)], state: new Int32(0) },
+        { pos: [new Int32(1), new Int32(0)], state: new Int32(0) },
+        { pos: [new Int32(1), new Int32(0), new Int32(0)], state: new Int32(7) },
+        { pos: [new Int32(1), new Int32(0), new Int32(0)], state: new Int32(1) },
+      ],
+      DataVersion: new Int32(3955),
+    }, { rootName: '', compression: 'gzip' });
+    const s = await parseSchematic(bytes);
+    expect(s.blocks).toHaveLength(1);
+    expect(s.skipped).toBe(2); // air is dropped on purpose, not counted
+  });
+
+  it('well-formed structure has no skipped count', async () => {
+    const s = await parseSchematic(await buildStructureNbt(base));
+    expect(s.skipped).toBeUndefined();
   });
 });

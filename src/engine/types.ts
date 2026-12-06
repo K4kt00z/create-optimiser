@@ -15,6 +15,8 @@ export interface Schematic {
   size: Vec3;
   blocks: BlockInstance[];
   dataVersion?: number;
+  /** Block entries the parser dropped because they were malformed (bad pos, state outside the palette). */
+  skipped?: number;
 }
 
 export interface Warning {

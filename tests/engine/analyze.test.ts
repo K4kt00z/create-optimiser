@@ -164,6 +164,13 @@ describe('analyze: report details', () => {
     expect(r.machines[0].assumed).toBe(false);
   });
 
+  it('malformed block entries skipped by the parser become one warning', () => {
+    const s = sch([{ pos: [0, 0, 0], id: 'minecraft:stone' }]);
+    s.skipped = 3;
+    expect(analyze(s).warnings).toContainEqual(expect.objectContaining({ code: 'malformed-block', message: expect.stringContaining('3') }));
+    expect(analyze(sch([{ pos: [0, 0, 0], id: 'minecraft:stone' }])).warnings.map((w) => w.code)).not.toContain('malformed-block');
+  });
+
   it('materials sorted by count, then id', () => {
     const r = analyze(sch([
       { pos: [0, 0, 0], id: 'minecraft:stone' }, { pos: [1, 0, 0], id: 'minecraft:dirt' },

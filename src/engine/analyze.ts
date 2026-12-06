@@ -39,6 +39,12 @@ export function analyze(s: Schematic, o?: Overrides): AnalysisReport {
 
   // Warnings: graph, sources, then blocks v1 does not model.
   const warnings: Warning[] = [...g.warnings, ...sourceWarnings];
+  if (s.skipped) {
+    warnings.push({
+      code: 'malformed-block',
+      message: `${s.skipped} malformed block ${s.skipped === 1 ? 'entry was' : 'entries were'} skipped (bad position or unknown palette state).`,
+    });
+  }
   const unsupported = new Map<string, { pos: Vec3; count: number }>();
   let chainConveyor: Vec3 | undefined;
   for (const n of g.nodes) {
