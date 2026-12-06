@@ -15,7 +15,7 @@
   <section class="net">
     <h3>
       Network {n.id}
-      <span class="badge" class:bad={n.status !== 'ok'}>{STATUS[n.status]}</span>
+      {#if n.status !== 'ok' || !n.overstressed}<span class="badge" class:bad={n.status !== 'ok'}>{STATUS[n.status]}</span>{/if}
       {#if n.overstressed}<span class="badge red">Overstressed</span>{/if}
       {#if n.assumed}<span class="badge assumed">assumed</span>{/if}
     </h3>
@@ -55,6 +55,6 @@
   .row { all: unset; display: block; cursor: pointer; padding: 0.2rem 0.3rem; border-radius: 4px; width: calc(100% - 0.6rem); }
   .row:hover { background: #f0f2f6; }
   .row:focus-visible { outline: 2px solid #26c; }
-  .row.sel { background: #fff3b8; }
+  .row.sel, .row.sel:hover { background: #fff3b8; }
   .note { color: #566; font-size: 0.85rem; }
 </style>

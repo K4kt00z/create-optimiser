@@ -26,11 +26,15 @@
         >
           <td>{shortId(m.id)}</td>
           <td>{fmtPos(m.pos)}</td>
-          <td class="n">{fmtRpm(Math.abs(m.rpm))}</td>
+          <td class="n">{fmtRpm(Math.abs(m.rpm))}{#if m.assumed}<span class="badge assumed">assumed</span>{/if}</td>
           <td class="n">
-            {#if m.rate}
+            {#if m.stopped === 'overstressed'}<span class="stop">stopped (overstressed)</span>
+            {:else if m.stopped === 'conflict'}<span class="stop">would break (conflict)</span>
+            {:else if m.rate}
               {m.rate.approximate ? '≈' : ''}{fmtOps(m.rate.opsPerMin)}
+              {#if m.assumed}<span class="badge assumed">assumed</span>{/if}
               <small title={m.rate.basis}>{m.rate.basis}</small>
+            {:else if m.rpm === 0}0 (no power)
             {:else}rate not modelled{/if}
           </td>
           <td>{#if m.bottleneck}<span aria-label="Bottleneck">★</span>{/if}</td>
@@ -47,6 +51,9 @@
   tbody tr { cursor: pointer; }
   tbody tr:hover { background: #f0f2f6; }
   tbody tr:focus-visible { outline: 2px solid #26c; }
-  tr.sel { background: #fff3b8; }
+  tr.sel, tr.sel:hover { background: #fff3b8; }
+  .stop { color: #a00; font-weight: 600; }
+  .badge { font-size: 0.75rem; padding: 0.1rem 0.45rem; border-radius: 10px; margin-left: 0.3rem; }
+  .badge.assumed { background: #e6e6f6; color: #335; }
   small { color: #667; margin-left: 0.3rem; }
 </style>

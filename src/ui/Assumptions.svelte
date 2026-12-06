@@ -8,7 +8,7 @@
   const assumedKeys = $derived(new Set(report.assumptions.map((a) => `${a.kind}:${a.key}`)));
 
   const RANGE = {
-    water_wheel: { min: -1, max: 1, step: 0.1, label: 'Flow' },
+    water_wheel: { min: -1, max: 1, step: 1, label: 'Flow' }, // Create's FlowScore is an int: -1, 0 or 1
     steam_engine: { min: 0, max: 1, step: 0.05, label: 'Efficiency' },
     windmill: { min: 1, max: 16, step: 1, label: 'RPM' },
     hand_crank: { min: 0, max: 0, step: 1, label: '' },
@@ -20,7 +20,8 @@
     const r = RANGE[kind];
     const v = el.valueAsNumber;
     const cur = report.inputs.find((i) => i.kind === kind && i.key === key)?.value ?? 0;
-    const next = Number.isNaN(v) ? cur : Math.min(r.max, Math.max(r.min, v));
+    let next = Number.isNaN(v) ? cur : Math.min(r.max, Math.max(r.min, v));
+    if (kind === 'water_wheel') next = Math.round(next);
     if (next !== cur) setOverride(kind, key, next);
     // write the effective value back: Svelte will not re-set an unchanged value attribute
     el.value = String(next);
