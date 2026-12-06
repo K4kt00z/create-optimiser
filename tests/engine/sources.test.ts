@@ -117,4 +117,37 @@ describe('resolveSources', () => {
     expect(s.capacityPerRpm).toBe(8);
     expect(s.assumption?.kind).toBe('hand_crank');
   });
+
+  it('inputs list every editable source with its origin', () => {
+    const wheel: B = { pos: [0, 0, 0], id: 'create:water_wheel', props: { facing: 'east' } };
+    expect(run([wheel]).inputs).toEqual([{ node: 0, kind: 'water_wheel', key: '0,0,0', value: 1, origin: 'default' }]);
+    expect(run([{ ...wheel, nbt: { FlowScore: 0.5 } }]).inputs[0]).toMatchObject({ value: 0.5, origin: 'nbt' });
+    expect(run([{ ...wheel, nbt: { FlowScore: 0.5 } }], { waterWheelFlow: { '0,0,0': 0 } }).inputs[0]).toMatchObject({ value: 0, origin: 'override' });
+
+    const shaft: B = { pos: [0, 1, 0], id: 'create:powered_shaft', props: { axis: 'x' } };
+    expect(run([shaft]).inputs[0]).toMatchObject({ kind: 'steam_engine', value: 1, origin: 'default' });
+    expect(run([{ ...shaft, nbt: { EnginePower: 0.5 } }]).inputs[0]).toMatchObject({ value: 0.5, origin: 'nbt' });
+    expect(run([shaft], { engineEfficiency: { '0,1,0': 0.25 } }).inputs[0]).toMatchObject({ value: 0.25, origin: 'override' });
+    // the steam_engine block itself is not an input
+    expect(run([{ pos: [0, 0, 0], id: 'create:steam_engine', props: { facing: 'north', face: 'wall' } }, shaft]).inputs).toHaveLength(1);
+
+    const mill: B = { pos: [0, 0, 0], id: 'create:windmill_bearing', props: { facing: 'east' } };
+    expect(run([mill]).inputs[0]).toMatchObject({ kind: 'windmill', value: 1, origin: 'default' });
+    expect(run([{ ...mill, nbt: { LastGenerated: -12 } }]).inputs[0]).toMatchObject({ value: 12, origin: 'nbt' });
+    expect(run([mill], { windmillRpm: { '0,0,0': 3 } }).inputs[0]).toMatchObject({ value: 3, origin: 'override' });
+
+    const crank: B = { pos: [0, 0, 0], id: 'create:hand_crank', props: { facing: 'up' } };
+    expect(run([crank]).inputs).toEqual([{ node: 0, kind: 'hand_crank', key: '0,0,0', value: 32, origin: 'default' }]);
+    expect(run([crank], { manualCranks: true }).inputs).toHaveLength(1);
+  });
+
+  it('two windmills each count their own sails', () => {
+    const blocks: B[] = [
+      { pos: [0, 0, 0], id: 'create:windmill_bearing', props: { facing: 'east' } },
+      { pos: [0, 0, 5], id: 'create:windmill_bearing', props: { facing: 'east' } },
+    ];
+    for (let i = 0; i < 40; i++) blocks.push({ pos: [1 + (i % 8), i >> 3, 0], id: 'create:sail', props: {} });
+    for (let i = 0; i < 16; i++) blocks.push({ pos: [1 + (i % 8), i >> 3, 5], id: 'create:sail', props: {} });
+    expect(run(blocks).sources.map((x) => x.rpm)).toEqual([5, 2]);
+  });
 });

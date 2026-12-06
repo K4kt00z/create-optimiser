@@ -19,6 +19,19 @@ export interface Source {
   assumption?: { kind: 'water_wheel' | 'steam_engine' | 'windmill' | 'hand_crank'; key: string; value: number };
 }
 
+/**
+ * A user-editable input behind a source: the effective value and where it came from. Listed for every water wheel,
+ * large water wheel, powered shaft, windmill bearing and hand crank / valve handle, whether or not it is assumed
+ * (cranks are listed even when `manualCranks` is off and they produce no Source).
+ */
+export interface SourceInput {
+  node: number;
+  kind: NonNullable<Source['assumption']>['kind'];
+  key: string;
+  value: number;
+  origin: 'default' | 'nbt' | 'override';
+}
+
 const MAX_FILL = 4096;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -29,11 +42,16 @@ const convertToDirection = (x: number, facing: unknown): number => (isDir(facing
 
 const isSailish = (id: string) => id === 'create:sail' || id === 'create:sail_frame' || /^minecraft:.+_wool$/.test(id);
 
-/** Counts sail blocks in the face-connected non-air group in front of the bearing (capped). */
-function countSails(s: Schematic, pos: Vec3, facing: unknown): number {
-  if (!isDir(facing)) return 0;
+/** posKey → id of every non-air block. */
+function solidBlocks(s: Schematic): Map<string, string> {
   const solid = new Map<string, string>();
   for (const b of s.blocks) if (b.id !== 'minecraft:air' && b.id !== 'minecraft:cave_air' && b.id !== 'minecraft:void_air') solid.set(posKey(b.pos), b.id);
+  return solid;
+}
+
+/** Counts sail blocks in the face-connected non-air group in front of the bearing (capped). */
+function countSails(solid: Map<string, string>, pos: Vec3, facing: unknown): number {
+  if (!isDir(facing)) return 0;
   const self = posKey(pos);
   const v = DIR_VEC[facing];
   const start: Vec3 = [pos[0] + v[0], pos[1] + v[1], pos[2] + v[2]];
@@ -61,10 +79,14 @@ function countSails(s: Schematic, pos: Vec3, facing: unknown): number {
  * Resolves every rotation source in the graph to a signed rpm and stress capacity per rpm.
  * `s` is the schematic the graph was built from; it is needed to count windmill sails.
  */
-export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { sources: Source[]; warnings: Warning[] } {
+export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { sources: Source[]; warnings: Warning[]; inputs: SourceInput[] } {
   const cap = loadStress().capacity;
   const sources: Source[] = [];
   const warnings: Warning[] = [];
+  const inputs: SourceInput[] = [];
+  let solid: Map<string, string> | undefined; // built once, on the first windmill bearing
+  const origin = (ov: number | undefined, given: number | undefined): SourceInput['origin'] =>
+    ov !== undefined ? 'override' : given !== undefined ? 'nbt' : 'default';
 
   for (const n of g.nodes) {
     const { block: b, def } = n;
@@ -80,6 +102,7 @@ export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { so
         const ov = o.waterWheelFlow?.[key];
         const score = num(nbt.FlowScore);
         const flow = ov ?? score ?? 1;
+        inputs.push({ node: n.i, kind: 'water_wheel', key, value: flow, origin: origin(ov, score) });
         sources.push({
           node: n.i,
           rpm: (clamp(flow, -1, 1) * 8) / size,
@@ -92,7 +115,8 @@ export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { so
       case 'windmill': {
         const ov = o.windmillRpm?.[key];
         const last = Math.abs(num(nbt.LastGenerated) ?? 0);
-        const rpm = ov ?? (last > 0 ? last : clamp(Math.floor(countSails(s, b.pos, b.props.facing) / 8), 1, 16));
+        const rpm = ov ?? (last > 0 ? last : clamp(Math.floor(countSails((solid ??= solidBlocks(s)), b.pos, b.props.facing) / 8), 1, 16));
+        inputs.push({ node: n.i, kind: 'windmill', key, value: rpm, origin: origin(ov, last > 0 ? last : undefined) });
         sources.push({ node: n.i, rpm, capacityPerRpm: cap['create:windmill_bearing'], assumed: ov === undefined, assumption: { kind: 'windmill', key, value: rpm } });
         break;
       }
@@ -108,6 +132,7 @@ export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { so
         const ov = o.engineEfficiency?.[key];
         const given = num(nbt.EnginePower);
         const e = ov ?? given ?? 1;
+        inputs.push({ node: n.i, kind: 'steam_engine', key, value: e, origin: origin(ov, given) });
         const modifier = 1 + (e >= 1 ? 3 : Math.min(2, Math.floor(e * 4)));
         const dir = num(nbt.Direction) === -1 ? -1 : 1;
         sources.push({
@@ -121,11 +146,12 @@ export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { so
       }
       case 'hand_crank':
       case 'valve_handle':
+        inputs.push({ node: n.i, kind: 'hand_crank', key, value: 32, origin: 'default' });
         if (o.manualCranks === true) {
           sources.push({ node: n.i, rpm: 32, capacityPerRpm: cap[def.source === 'valve_handle' ? 'create:copper_valve_handle' : 'create:hand_crank'], assumed: true, assumption: { kind: 'hand_crank', key, value: 32 } });
         }
         break;
     }
   }
-  return { sources, warnings };
+  return { sources, warnings, inputs };
 }

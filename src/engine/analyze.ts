@@ -32,7 +32,7 @@ export function analyze(s: Schematic, o?: Overrides): AnalysisReport {
   for (const [id, n] of counts) if (!blockDef(id) && !isKnownNonKinetic(id)) unknown.set(id, n);
 
   const g = buildGraph(s);
-  const { sources, warnings: sourceWarnings } = resolveSources(g, s, o);
+  const { sources, warnings: sourceWarnings, inputs } = resolveSources(g, s, o);
   const sol = solveKinetics(g, sources, MAX_RPM);
   const stress = computeStress(g, sol, sources);
   const { impact } = loadStress();
@@ -101,7 +101,7 @@ export function analyze(s: Schematic, o?: Overrides): AnalysisReport {
         .map((src) => ({ pos: g.nodes[src.node].block.pos, id: g.nodes[src.node].block.id, rpm: src.rpm, assumed: src.assumed })),
     };
     const modelled = (machinesByNet.get(net.id) ?? []).filter((m) => m.rate);
-    if (modelled.length >= 2) {
+    if (net.status === 'ok' && modelled.length >= 2) {
       const slowest = modelled.reduce((a, b) => (b.rate!.opsPerMin < a.rate!.opsPerMin ? b : a));
       slowest.bottleneck = true;
       report.bottleneck = slowest.pos;
@@ -116,6 +116,8 @@ export function analyze(s: Schematic, o?: Overrides): AnalysisReport {
     machines,
     blocks,
     unknownBlocks: countSorted(unknown),
+    inputs: inputs.map(({ node, kind, key, value, origin }) =>
+      ({ kind, key, pos: g.nodes[node].block.pos, id: g.nodes[node].block.id, value, origin })),
     assumptions: sources.filter((src) => src.assumed && src.assumption).map((src) => src.assumption!),
     warnings,
     conflicts: sol.conflicts,

@@ -68,6 +68,17 @@ describe('analyze: fixtures', () => {
     expect(r.networks[0].capacity).toBe(0);
     expect(r.networks[0].assumed).toBe(false);
     expect(r.assumptions).toEqual([]);
+    expect(r.inputs).toEqual([{ kind: 'water_wheel', key: '0,0,0', pos: [0, 0, 0], id: 'create:water_wheel', value: 0, origin: 'override' }]);
+  });
+
+  it('assumed wheel is an input with origin default', async () => {
+    const r = analyze(await load('overstressed_wheel'));
+    expect(r.inputs).toEqual([{ kind: 'water_wheel', key: '0,0,0', pos: [0, 0, 0], id: 'create:water_wheel', value: 1, origin: 'default' }]);
+  });
+
+  it('engine EnginePower from NBT is an input with origin nbt', async () => {
+    const r = analyze(await load('steam_engine'));
+    expect(r.inputs).toEqual([{ kind: 'steam_engine', key: '0,1,0', pos: [0, 1, 0], id: 'create:powered_shaft', value: 1, origin: 'nbt' }]);
   });
 
   it('steam engine block is not reported as an undriven network', async () => {
@@ -79,6 +90,48 @@ describe('analyze: fixtures', () => {
 });
 
 describe('analyze: report details', () => {
+  it('wheel with FlowScore in NBT is an input with origin nbt, not an assumption', () => {
+    const r = analyze(sch([{ pos: [0, 0, 0], id: 'create:water_wheel', props: { facing: 'east' }, nbt: { FlowScore: 0.5 } }]));
+    expect(r.assumptions).toEqual([]);
+    expect(r.inputs).toEqual([{ kind: 'water_wheel', key: '0,0,0', pos: [0, 0, 0], id: 'create:water_wheel', value: 0.5, origin: 'nbt' }]);
+  });
+
+  it('hand cranks are inputs even when manualCranks is off', () => {
+    const r = analyze(sch([{ pos: [0, 0, 0], id: 'create:hand_crank', props: { facing: 'up' } }]));
+    expect(r.networks[0].sources).toEqual([]);
+    expect(r.inputs).toEqual([{ kind: 'hand_crank', key: '0,0,0', pos: [0, 0, 0], id: 'create:hand_crank', value: 32, origin: 'default' }]);
+  });
+
+  it('windmill input: default from sails, override when given', () => {
+    const bearing = { pos: [0, 0, 0] as Vec3, id: 'create:windmill_bearing', props: { facing: 'up' } };
+    expect(analyze(sch([bearing])).inputs).toMatchObject([{ kind: 'windmill', value: 1, origin: 'default' }]);
+    expect(analyze(sch([bearing]), { windmillRpm: { '0,0,0': 12 } }).inputs).toMatchObject([{ kind: 'windmill', value: 12, origin: 'override' }]);
+  });
+
+  it('no bottleneck on a network without a source', () => {
+    const r = analyze(sch([
+      { pos: [0, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+      { pos: [1, 0, 0], id: 'create:shaft', props: { axis: 'x' } },
+      { pos: [2, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+    ]));
+    expect(r.networks).toHaveLength(1);
+    expect(r.networks[0].status).toBe('no_source');
+    expect(r.networks[0].bottleneck).toBeUndefined();
+    expect(r.machines.every((m) => !m.bottleneck)).toBe(true);
+  });
+
+  it('no bottleneck on a conflicting network', () => {
+    const r = analyze(sch([
+      { pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'east' }, nbt: { ScrollValue: 64 } },
+      { pos: [1, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+      { pos: [2, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+      { pos: [3, 0, 0], id: 'create:creative_motor', props: { facing: 'west' }, nbt: { ScrollValue: 64 } },
+    ]));
+    expect(r.networks[0].status).toBe('conflict');
+    expect(r.networks[0].bottleneck).toBeUndefined();
+    expect(r.machines.every((m) => !m.bottleneck)).toBe(true);
+  });
+
   it('materials sorted by count, then id', () => {
     const r = analyze(sch([
       { pos: [0, 0, 0], id: 'minecraft:stone' }, { pos: [1, 0, 0], id: 'minecraft:dirt' },

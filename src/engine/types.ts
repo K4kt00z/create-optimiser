@@ -42,7 +42,7 @@ export interface NetworkReport {
   assumed: boolean;
   /** `rpm` is what the source generates (signed). */
   sources: { pos: Vec3; id: string; rpm: number; assumed: boolean }[];
-  /** With ≥2 modelled machines: the one with the lowest opsPerMin. */
+  /** Only for status ok with ≥2 modelled machines: the one with the lowest opsPerMin. */
   bottleneck?: Vec3;
 }
 
@@ -59,6 +59,11 @@ export interface AnalysisReport {
   unknownBlocks: { id: string; count: number }[];
   /** assumptions behind sources that are still assumed (not overridden, no NBT value) */
   assumptions: NonNullable<Source['assumption']>[];
+  /**
+   * Every editable source input (water wheels, powered shafts, windmill bearings, hand cranks / valve handles, the
+   * latter even when manualCranks is off), whether assumed or not. `value` is the effective value used.
+   */
+  inputs: { kind: NonNullable<Source['assumption']>['kind']; key: string; pos: Vec3; id: string; value: number; origin: 'default' | 'nbt' | 'override' }[];
   warnings: Warning[];
   conflicts: Conflict[];
   createVersion: '6.0.10';
