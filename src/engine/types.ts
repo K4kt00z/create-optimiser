@@ -42,11 +42,20 @@ export interface NetworkReport {
   assumed: boolean;
   /** `rpm` is what the source generates (signed). */
   sources: { pos: Vec3; id: string; rpm: number; assumed: boolean }[];
-  /** Only for status ok with ≥2 modelled machines: the one with the lowest opsPerMin. */
+  /** Only for status ok, not overstressed, with ≥2 modelled machines: the one with the lowest opsPerMin. */
   bottleneck?: Vec3;
 }
 
-export interface MachineReport { pos: Vec3; id: string; network: number; rpm: number; rate: MachineRate | null; bottleneck: boolean }
+/**
+ * `rpm` / `rate` are what the machine would run at if its network worked. `stopped` says it does not: the network is
+ * overstressed (Create stops it) or has a speed/direction conflict (Create breaks a block). `assumed` is the network's
+ * stress `assumed` flag (its speed depends on an assumed source input).
+ */
+export interface MachineReport {
+  pos: Vec3; id: string; network: number; rpm: number; rate: MachineRate | null; bottleneck: boolean;
+  assumed: boolean;
+  stopped?: 'overstressed' | 'conflict';
+}
 
 export interface AnalysisReport {
   size: Vec3;

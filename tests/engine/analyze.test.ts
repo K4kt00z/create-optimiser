@@ -132,6 +132,38 @@ describe('analyze: report details', () => {
     expect(r.machines.every((m) => !m.bottleneck)).toBe(true);
   });
 
+  it('overstressed network: no bottleneck, machines stopped and assumed', () => {
+    // small water wheel (assumed flow 1): 256 SU capacity; 5 presses at 8 RPM use 320 SU
+    const blocks: { pos: Vec3; id: string; props?: Record<string, string> }[] = [{ pos: [0, 0, 0], id: 'create:water_wheel', props: { facing: 'east' } }];
+    for (let i = 1; i <= 5; i++) {
+      blocks.push({ pos: [2 * i - 1, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } });
+      blocks.push({ pos: [2 * i, 0, 0], id: 'create:shaft', props: { axis: 'x' } });
+    }
+    const r = analyze(sch(blocks));
+    expect(r.networks[0]).toMatchObject({ status: 'ok', overstressed: true, assumed: true });
+    expect(r.networks[0].bottleneck).toBeUndefined();
+    expect(r.machines).toHaveLength(5);
+    for (const m of r.machines) expect(m).toMatchObject({ bottleneck: false, stopped: 'overstressed', assumed: true });
+  });
+
+  it('conflicting network: machines marked as conflict-stopped', () => {
+    const r = analyze(sch([
+      { pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'east' }, nbt: { ScrollValue: 64 } },
+      { pos: [1, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+      { pos: [2, 0, 0], id: 'create:creative_motor', props: { facing: 'west' }, nbt: { ScrollValue: 64 } },
+    ]));
+    expect(r.machines[0].stopped).toBe('conflict');
+  });
+
+  it('running machines are not stopped; assumed follows the network', () => {
+    const r = analyze(sch([
+      { pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'east' }, nbt: { ScrollValue: 64 } },
+      { pos: [1, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+    ]));
+    expect(r.machines[0].stopped).toBeUndefined();
+    expect(r.machines[0].assumed).toBe(false);
+  });
+
   it('materials sorted by count, then id', () => {
     const r = analyze(sch([
       { pos: [0, 0, 0], id: 'minecraft:stone' }, { pos: [1, 0, 0], id: 'minecraft:dirt' },

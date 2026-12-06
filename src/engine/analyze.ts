@@ -82,7 +82,12 @@ export function analyze(s: Schematic, o?: Overrides): AnalysisReport {
     const m = machineOf(n.block.id);
     if (!m || inert(n)) continue;
     const rpm = sol.rpm[n.i];
-    const r: MachineReport = { pos: n.block.pos, id: n.block.id, network: sol.networkOf[n.i], rpm, rate: machineRate(m, rpm), bottleneck: false };
+    const network = sol.networkOf[n.i];
+    const st = stress[network];
+    const r: MachineReport = { pos: n.block.pos, id: n.block.id, network, rpm, rate: machineRate(m, rpm), bottleneck: false, assumed: st.assumed };
+    // Create: an overstressed network stops (KineticBlockEntity.getSpeed() returns 0); a conflict breaks blocks.
+    if (sol.networks[network].status === 'conflict') r.stopped = 'conflict';
+    else if (st.overstressed) r.stopped = 'overstressed';
     machines.push(r);
     const list = machinesByNet.get(r.network);
     if (list) list.push(r);
@@ -101,7 +106,7 @@ export function analyze(s: Schematic, o?: Overrides): AnalysisReport {
         .map((src) => ({ pos: g.nodes[src.node].block.pos, id: g.nodes[src.node].block.id, rpm: src.rpm, assumed: src.assumed })),
     };
     const modelled = (machinesByNet.get(net.id) ?? []).filter((m) => m.rate);
-    if (net.status === 'ok' && modelled.length >= 2) {
+    if (net.status === 'ok' && !st.overstressed && modelled.length >= 2) {
       const slowest = modelled.reduce((a, b) => (b.rate!.opsPerMin < a.rate!.opsPerMin ? b : a));
       slowest.bottleneck = true;
       report.bottleneck = slowest.pos;
