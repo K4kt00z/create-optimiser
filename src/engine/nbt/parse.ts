@@ -12,7 +12,8 @@ export class SchematicError extends Error {
   }
 }
 
-const IGNORED = new Set([
+/** Block ids the parser leaves out of `Schematic.blocks` (air and structure void). */
+export const IGNORED = new Set([
   'minecraft:air',
   'minecraft:cave_air',
   'minecraft:void_air',

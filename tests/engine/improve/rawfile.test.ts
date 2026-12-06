@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { read, stringify, Int32 } from 'nbtify';
+import { read, stringify, Int32, TAG, TAG_TYPE } from 'nbtify';
 import { readRaw, applyRawEdits, writeRaw } from '../../../src/engine/improve/rawfile';
 import { applyEdits } from '../../../src/engine/improve/edits';
 import type { Edit } from '../../../src/engine/improve/types';
@@ -23,6 +23,12 @@ type Obj = Record<string, unknown>;
 const tree = async (bytes: Uint8Array) => (await read(bytes)).data as unknown as Obj;
 const snbt = (v: unknown) => stringify({ v } as never);
 const sorted = (s: Schematic) => ({ ...s, blocks: [...s.blocks].sort((a, b) => posKey(a.pos).localeCompare(posKey(b.pos))) });
+/** The simplified model of `spec` (non-air blocks, entity positions), built without parsing. */
+const parseModel = (): Schematic => ({
+  size: spec.size,
+  blocks: spec.blocks.filter((b) => b.id !== 'minecraft:air').map((b) => ({ pos: b.pos, id: b.id, props: b.props ?? {}, ...(b.nbt ? { nbt: b.nbt } : {}) })),
+  entities: spec.entities!.map((e) => ({ pos: e.pos, blockPos: e.blockPos })),
+});
 const blockAt = (root: Obj, pos: number[]) =>
   (root.blocks as Obj[]).find((b) => (b.pos as number[]).map(Number).join() === pos.join())!;
 
@@ -40,6 +46,15 @@ describe('rawfile', () => {
       expect(b.compression).toBe(a.compression);
       expect(b.endian).toBe('big');
     }
+  });
+
+  it('round trip is byte-exact for uncompressed files', async () => {
+    const bytes = await buildStructureNbt(spec, false);
+    const raw = await readRaw(bytes);
+    const a = await writeRaw(raw);
+    const b = await writeRaw(applyRawEdits(raw, []));
+    expect(Array.from(a)).toEqual(Array.from(bytes));
+    expect(Array.from(b)).toEqual(Array.from(bytes));
   });
 
   const cases: [string, Edit[]][] = [
@@ -118,5 +133,48 @@ describe('rawfile', () => {
     const v = (blockAt(out, [2, 0, 1]).nbt as Obj).ScrollValue;
     expect(v).toBeInstanceOf(Int32);
     expect(Number(v)).toBe(64);
+  });
+
+  it('trim that cuts through a real block throws', async () => {
+    const raw = await readRaw(await buildStructureNbt(spec));
+    const edits: Edit[] = [{ kind: 'trim', offset: [1, 0, 1], size: [2, 2, 2] }];
+    expect(() => applyRawEdits(raw, edits)).toThrow('trim would drop block at 3,1,2');
+    expect(() => applyEdits(parseModel(), edits)).toThrow('trim would drop block at 3,1,2');
+  });
+
+  it('trim that leaves an entity outside throws', async () => {
+    const raw = await readRaw(await buildStructureNbt({
+      size: [3, 1, 1],
+      blocks: [{ pos: [2, 0, 0], id: 'minecraft:stone' }],
+      entities: [{ pos: [0.5, 0, 0.5], blockPos: [0, 0, 0], nbt: { id: 'minecraft:armor_stand' } }],
+    }));
+    expect(() => applyRawEdits(raw, [{ kind: 'trim', offset: [1, 0, 0], size: [2, 1, 1] }])).toThrow(
+      'trim would move entity outside the structure',
+    );
+  });
+
+  it('set-block to air throws', async () => {
+    const raw = await readRaw(await buildStructureNbt(spec));
+    expect(() =>
+      applyRawEdits(raw, [{ kind: 'set-block', pos: [1, 0, 1], id: 'minecraft:cave_air', props: {}, keepNbt: false }]),
+    ).toThrow('use remove-block to remove a block');
+  });
+
+  it('an emptied block list keeps its Compound list type', async () => {
+    const raw = await readRaw(await buildStructureNbt({ size: [2, 1, 1], blocks: [{ pos: [0, 0, 0], id: 'minecraft:air' }] }));
+    const out = await tree(await writeRaw(applyRawEdits(raw, [{ kind: 'trim', offset: [1, 0, 0], size: [1, 1, 1] }])));
+    expect(out.blocks).toEqual([]);
+    expect((out.blocks as { [TAG_TYPE]?: unknown })[TAG_TYPE]).toBe(TAG.COMPOUND);
+  });
+
+  it('finds targets after earlier removals shifted the list', async () => {
+    const bytes = await buildStructureNbt(spec);
+    const edits: Edit[] = [
+      { kind: 'remove-block', pos: [0, 0, 0] },
+      { kind: 'remove-block', pos: [1, 0, 1] },
+      { kind: 'set-nbt-int', pos: [2, 1, 1], tag: 'Foo', value: 8 },
+    ];
+    const viaRaw = await parseSchematic(await writeRaw(applyRawEdits(await readRaw(bytes), edits)));
+    expect(sorted(viaRaw)).toEqual(sorted(applyEdits(await parseSchematic(bytes), edits.slice(1))));
   });
 });

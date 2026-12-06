@@ -74,4 +74,33 @@ describe('applyEdits', () => {
       applyEdits(make(), [{ kind: 'set-block', pos: [9, 9, 9], id: 'a:b', props: {}, keepNbt: false }]),
     ).toThrow('edit target missing at 9,9,9');
   });
+
+  it('trim that cuts through a real block throws', () => {
+    expect(() => applyEdits(make(), [{ kind: 'trim', offset: [1, 0, 1], size: [2, 2, 2] }])).toThrow(
+      'trim would drop block at 3,1,2',
+    );
+  });
+
+  it('trim that leaves an entity outside throws', () => {
+    const s = make();
+    s.entities = [{ pos: [0.5, 0, 0.5], blockPos: [0, 0, 0] }];
+    expect(() => applyEdits(s, [{ kind: 'trim', offset: [1, 0, 1], size: [3, 2, 2] }])).toThrow(
+      'trim would move entity outside the structure',
+    );
+  });
+
+  it('set-block to air throws', () => {
+    expect(() =>
+      applyEdits(make(), [{ kind: 'set-block', pos: [1, 0, 1], id: 'minecraft:air', props: {}, keepNbt: false }]),
+    ).toThrow('use remove-block to remove a block');
+  });
+
+  it('finds targets after earlier removals shifted the list', () => {
+    const out = applyEdits(make(), [
+      { kind: 'remove-block', pos: [1, 0, 1] },
+      { kind: 'remove-block', pos: [2, 0, 1] },
+      { kind: 'set-nbt-int', pos: [3, 1, 2], tag: 'ScrollValue', value: 8 },
+    ]);
+    expect(out.blocks).toEqual([{ pos: [3, 1, 2], id: 'create:creative_motor', props: { facing: 'west' }, nbt: { ScrollValue: 8 } }]);
+  });
 });

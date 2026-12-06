@@ -1,5 +1,6 @@
 import { read, write, Int8, Int16, Int32, Float32, TAG_TYPE } from 'nbtify';
 import { posKey, type Vec3 } from '../types';
+import { IGNORED } from '../nbt/parse';
 import type { Edit } from './types';
 
 /** The original NBT tree plus the format needed to write it back unchanged (Java structures are big-endian). */
@@ -50,10 +51,19 @@ function samePropsAs(entry: unknown, id: string, props: Record<string, string>):
   return keys.length === Object.keys(props).length && keys.every((k) => k in props && String(have[k]) === props[k]);
 }
 
+/** Gives `arr` the nbtify list type of `like` (so an empty list keeps its element type when written). */
+function sameListType<T extends unknown[]>(arr: T, like: unknown): T {
+  const type = Array.isArray(like) ? (like as { [TAG_TYPE]?: unknown })[TAG_TYPE] : undefined;
+  if (type !== undefined) Object.defineProperty(arr, TAG_TYPE, { value: type, configurable: true, enumerable: false, writable: true });
+  return arr;
+}
+
 /**
  * Applies `edits` in order to a deep clone of `raw.root`; every other tag is left as it was. Throws
- * `edit target missing at x,y,z` when no block entry sits at an edit's position. A trim drops block entries (in
- * practice air) that fall outside the new size, since a structure may not hold blocks outside its bounds.
+ * `edit target missing at x,y,z` when no block entry sits at an edit's position and
+ * `use remove-block to remove a block` for a set-block to air. A trim drops air / structure-void entries that fall
+ * outside the new size, and throws `trim would drop block at x,y,z` for any other block there and
+ * `trim would move entity outside the structure` for an entity whose block position leaves the bounds.
  */
 export function applyRawEdits(raw: RawSchematic, edits: Edit[]): RawSchematic {
   const root = clone(raw.root);
@@ -62,20 +72,32 @@ export function applyRawEdits(raw: RawSchematic, edits: Edit[]): RawSchematic {
   }
   const palette = root.palette as unknown[];
   let blocks = root.blocks as unknown[];
+  const nameOf = (b: Obj): string => {
+    const entry = palette[Number(b.state)];
+    return isObj(entry) ? String(entry.Name) : '';
+  };
 
+  let index: Map<string, number> | null = null; // posKey → index into blocks; rebuilt after remove/trim
   const find = (p: Vec3): number => {
-    const k = posKey(p);
-    const i = blocks.findIndex((b) => {
-      const q = isObj(b) ? nums(b.pos) : null;
-      return !!q && posKey(q as Vec3) === k;
-    });
-    if (i < 0) throw new Error(`edit target missing at ${k}`);
+    if (!index) {
+      index = new Map();
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        const q = isObj(b) ? nums(b.pos) : null;
+        if (!q) continue;
+        const k = posKey(q as Vec3);
+        if (!index.has(k)) index.set(k, i);
+      }
+    }
+    const i = index.get(posKey(p));
+    if (i === undefined) throw new Error(`edit target missing at ${posKey(p)}`);
     return i;
   };
 
   for (const e of edits) {
     switch (e.kind) {
       case 'set-block': {
+        if (IGNORED.has(e.id)) throw new Error('use remove-block to remove a block');
         const b = blocks[find(e.pos)] as Obj;
         let state = palette.findIndex((p) => samePropsAs(p, e.id, e.props));
         if (state < 0) {
@@ -88,6 +110,7 @@ export function applyRawEdits(raw: RawSchematic, edits: Edit[]): RawSchematic {
       }
       case 'remove-block':
         blocks.splice(find(e.pos), 1);
+        index = null;
         break;
       case 'set-nbt-int': {
         const b = blocks[find(e.pos)] as Obj;
@@ -99,24 +122,33 @@ export function applyRawEdits(raw: RawSchematic, edits: Edit[]): RawSchematic {
       case 'trim': {
         const [ox, oy, oz] = e.offset;
         const size = e.size;
-        root.size = size.map((n) => new Int32(n));
-        const kept: unknown[] = [];
+        const isIn = (n: number[]) => n.every((v, i) => v >= 0 && v < size[i]);
+        root.size = sameListType(size.map((n) => new Int32(n)), root.size);
+        const kept: unknown[] = sameListType([], blocks);
         for (const b of blocks) {
           const q = isObj(b) ? nums(b.pos) : null;
           if (!q) { kept.push(b); continue; } // malformed entry: leave it alone, the parser skips it anyway
           const np = [q[0] - ox, q[1] - oy, q[2] - oz];
-          if (!np.every((n, i) => n >= 0 && n < size[i])) continue;
-          (b as Obj).pos = np.map((n) => new Int32(n));
+          if (!isIn(np)) {
+            if (IGNORED.has(nameOf(b as Obj))) continue;
+            throw new Error(`trim would drop block at ${q.join(',')}`);
+          }
+          (b as Obj).pos = sameListType(np.map((n) => new Int32(n)), (b as Obj).pos);
           kept.push(b);
         }
         blocks = root.blocks = kept;
+        index = null;
         if (Array.isArray(root.entities)) {
           for (const ent of root.entities) {
             if (!isObj(ent)) continue;
             const p = nums(ent.pos);
             const bp = nums(ent.blockPos);
-            if (p) ent.pos = [p[0] - ox, p[1] - oy, p[2] - oz];
-            if (bp) ent.blockPos = [bp[0] - ox, bp[1] - oy, bp[2] - oz].map((n) => new Int32(n));
+            const np = p && [p[0] - ox, p[1] - oy, p[2] - oz];
+            const nbp = bp && [bp[0] - ox, bp[1] - oy, bp[2] - oz];
+            const check = nbp ?? (np && np.map(Math.floor));
+            if (check && !isIn(check)) throw new Error('trim would move entity outside the structure');
+            if (np) ent.pos = sameListType(np, ent.pos);
+            if (nbp) ent.blockPos = sameListType(nbp.map((n) => new Int32(n)), ent.blockPos);
           }
         }
         break;
