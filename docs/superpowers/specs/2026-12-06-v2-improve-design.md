@@ -19,6 +19,15 @@ could be wrong.
 - **Approach (builder's picks, accepted by the user):** rule-based suggestion checks, each
   verified with the v1 engine; the output file is the player's original file with only
   the chosen edits applied.
+- **Speed raises with unmodelled speed-sensitive blocks (user, 2026-12-06):** allowed, with a
+  warning. A speed suggestion lists every other block whose speed also changes and that v1
+  doesn't model (belts, fans, pumps, arms, bearings, pistons, pulleys, ejectors, crafters,
+  sequenced gearshifts, unsupported/unknown blocks), e.g. "also faster: 2 belts, 1 fan —
+  items may arrive faster than the next machine handles". The player decides.
+- **Stress margin (user, 2026-12-06):** a speed raise may fill a stress pool to 100% only
+  when every source in the pool has a value from the file (not assumed). If any source's
+  value is assumed, the raise stops at 90% of capacity and the suggestion says so
+  ("kept 10% spare because this network's capacity is assumed").
 
 ## Goals
 
@@ -53,9 +62,11 @@ could be wrong.
 - Builds on v1's engine and UI unchanged in behaviour; v1's 149 unit and 11 e2e tests keep
   passing.
 - Create 6.0.10 rules, as in v1.
-- All work in the browser, no backend; fast enough to suggest for a 200k-block build within
-  a few seconds (each suggestion is verified by a full re-analysis; v1 analysis of 200k
-  blocks takes ~60 ms).
+- All work in the browser, no backend. Each candidate is verified by a full re-analysis
+  (~60 ms for 200k blocks); a large build can have hundreds of candidates, so checking
+  runs in a Web Worker and suggestions appear as each is verified, with a progress line
+  ("checking 40 of 212…"); the page never freezes. A new run cancels the previous one
+  (e.g. when Assumptions change). (Builder's call.)
 
 ## Suggestion checks (v2 set)
 
@@ -67,16 +78,18 @@ re-analysis.
 
 1. **Raise speed within the stress budget (speed controller).** For each rotation speed
    controller whose stress pool has headroom, set its target to the highest integer RPM
-   (sign preserved) at which the pool is not overstressed and no block exceeds 256 RPM.
+   (sign preserved) at which the pool stays within its allowed fill (100%, or 90% when any
+   source is assumed — see Decisions) and no block exceeds 256 RPM. Controllers set to 0
+   are skipped.
    Because stress used grows linearly with RPM on the cog side, compute the bound directly,
    then confirm by re-analysis. Effect: rpm and ops/min of affected machines, stress
-   before → after.
+   before → after, plus the "also faster" warning for unmodelled speed-sensitive blocks.
 2. **Raise speed (creative motor).** Same for a creative motor's speed setting (its own
    capacity scales with its speed, so the 256 RPM limit downstream is usually the bound).
-   Labelled "creative-only".
+   Labelled "creative-only". Same unmodelled-block warning as check 1.
 3. **Fix an overstressed network.** For an overstressed pool that contains a speed
    controller (or creative motor), lower its target to the highest value that makes the
-   pool fit. Effect: "network runs again", with new rates. If no setting fixes it, no
+   pool fit (same 100% / 90% rule as check 1). Effect: "network runs again", with new rates. If no setting fixes it, no
    suggestion (the Overview already reports the overstress).
 4. **Cheaper casing.** Replace `create:brass_encased_shaft` → `create:andesite_encased_shaft`,
    `create:brass_encased_cogwheel` → `create:andesite_encased_cogwheel`,
@@ -160,6 +173,9 @@ Selected: 3 changes · Press ≈9.9 → ≈19.8/min · Network 0 stress 12% → 
 
 - Clicking a suggestion highlights its blocks in the 3D view (reusing v1 selection).
 - Effects use v1 formatting and keep the "assumed" and "≈" markers where they apply.
+- Assumptions are not stored in a .nbt. If any Assumptions value was edited, the Improve
+  tab says "Suggestions use your edited assumptions (listed below); the downloaded file
+  doesn't store them — re-enter them after re-loading." and lists them. (Builder's call.)
 - When nothing is suggested: "No in-place improvements found for this build." plus one
   line on why speed changes need a speed controller or creative motor.
 - Suggestions recompute when the player edits Assumptions.
@@ -177,6 +193,19 @@ Selected: 3 changes · Press ≈9.9 → ≈19.8/min · Network 0 stress 12% → 
 - New fixtures added alongside v1's: speed-controller build with headroom; brass casings;
   straight-through gearbox (safe and unsafe variants); dangling shafts; padded build with
   an entity.
+
+## Calls made by Claude while writing this (not the user's)
+
+- Checking in a Web Worker with progressive results (see Constraints).
+- Assumptions note in the Improve tab (see UI).
+- Check 6: every kinetic block that isn't transmission counts as a consumer (belts, gauges,
+  zero-stress blocks included), and so does any unknown or addon block touching a shaft
+  end — so such branches are never "unused".
+- Check 5: which side is "downstream" doesn't need deciding up front; the direction rule is
+  checked on the re-analysis (every block whose direction flips must be on the allow-list).
+- Before/after comparison matches blocks by position (adjusted by the trim offset), not by
+  network id.
+- A pool exactly at its allowed fill counts as fitting (tolerance 1e-6).
 
 ## Left to the builder
 
