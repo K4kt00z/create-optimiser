@@ -4,6 +4,8 @@ import type { Vec3 } from '../../src/engine/types';
 export interface StructureSpec {
   size: Vec3;
   blocks: { pos: Vec3; id: string; props?: Record<string, string>; nbt?: Record<string, unknown> }[];
+  /** Written as vanilla structure entities: `pos` as a Double list, `blockPos` as an Int list. */
+  entities?: { pos: [number, number, number]; blockPos: Vec3; nbt: Record<string, unknown> }[];
 }
 
 const INT_KEYS = new Set(['ScrollValue', 'FlowScore', 'Length', 'Index']);
@@ -48,7 +50,11 @@ export async function buildStructureNbt(spec: StructureSpec, gzip = true): Promi
     size: spec.size.map((n) => new Int32(n)),
     palette,
     blocks,
-    entities: [],
+    entities: (spec.entities ?? []).map((e) => ({
+      pos: [...e.pos],
+      blockPos: e.blockPos.map((n) => new Int32(n)),
+      nbt: encodeNbt('', e.nbt),
+    })),
   };
   return write(root, { rootName: '', compression: gzip ? 'gzip' : undefined });
 }

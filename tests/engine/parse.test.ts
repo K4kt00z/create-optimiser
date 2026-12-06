@@ -117,3 +117,27 @@ describe('parseSchematic', () => {
     expect(s.skipped).toBeUndefined();
   });
 });
+
+describe('parseSchematic entities', () => {
+  it('reads entity positions and omits the field when there are none', async () => {
+    const none = await parseSchematic(await buildStructureNbt(base));
+    expect('entities' in none).toBe(false);
+    const s = await parseSchematic(await buildStructureNbt({
+      ...base,
+      entities: [{ pos: [1.5, 0, 0.5], blockPos: [1, 0, 0], nbt: { id: 'minecraft:armor_stand' } }],
+    }));
+    expect(s.entities).toEqual([{ pos: [1.5, 0, 0.5], blockPos: [1, 0, 0] }]);
+  });
+
+  it('skips malformed entities silently', async () => {
+    const root = {
+      size: [1, 1, 1].map((n) => new Int32(n)),
+      palette: [{ Name: 'minecraft:stone' }],
+      blocks: [{ pos: [0, 0, 0].map((n) => new Int32(n)), state: new Int32(0) }],
+      entities: [{ pos: [0.5, 0.5] }, { blockPos: [0, 0, 0].map((n) => new Int32(n)) }, { pos: [0.5, 0, 0.5], blockPos: [0, 0, 0].map((n) => new Int32(n)) }],
+    };
+    const s = await parseSchematic(await write(root, { rootName: '', compression: 'gzip' }));
+    expect(s.entities).toEqual([{ pos: [0.5, 0, 0.5], blockPos: [0, 0, 0] }]);
+    expect(s.skipped).toBeUndefined();
+  });
+});
