@@ -144,6 +144,39 @@ describe('speedCheck', () => {
     expect(c.map((x) => x.exclusiveGroup)).toEqual(['pool:3,0,0', 'pool:3,0,0']);
   });
 
+  it('nested controllers share the pool root exclusive group', () => {
+    // motor → controller A; A's cog side → controller B; B's cog side → small cog (×2) → press. One stress pool.
+    const s = sch([
+      motor([0, 0, 0], 'east', 16), shaft([1, 0, 0], 'x'),
+      { pos: [2, 0, 0], id: 'create:rotation_speed_controller', props: { horizontal_axis: 'x' }, nbt: { ScrollValue: 16 } },
+      large([2, 1, 0], 'z'), shaft([2, 1, 1], 'z'),
+      { pos: [2, 1, 2], id: 'create:rotation_speed_controller', props: { horizontal_axis: 'z' }, nbt: { ScrollValue: 16 } },
+      large([2, 2, 2], 'x'), small([2, 3, 3], 'x'), press([3, 3, 3], 'east'),
+    ]);
+    const r = analyze(s);
+    const nA = r.blocks.find((b) => posKey(b.pos) === '2,0,0')!.network;
+    const nB = r.blocks.find((b) => posKey(b.pos) === '2,1,2')!.network;
+    expect(nA).not.toBe(nB); // B sits in A's cog-side network
+    const c = speedCheck(s, r);
+    const ctrls = c.filter((x) => x.title.includes('speed controller'));
+    expect(ctrls.map((x) => x.key)).toEqual(['speed:2,0,0', 'speed:2,1,2']);
+    expect(c.map((x) => x.exclusiveGroup)).toEqual(c.map(() => 'pool:0,0,0'));
+  });
+
+  it('drops a target whose solved bound fails verification (steps down, then gives up)', () => {
+    // A slower motor's value changes nothing while a faster motor drives the network, so its linear bound is 256;
+    // once it wins, the ×2 gear-up exceeds 256 RPM at every value tried (256 … 248), so it is dropped.
+    const s = sch([
+      motor([0, 0, 0], 'east', 16), shaft([1, 0, 0], 'x'), large([2, 0, 0], 'x'), small([2, 1, 1], 'x'),
+      press([3, 1, 1], 'east'), shaft([3, 0, 0], 'x'), motor([4, 0, 0], 'west', -100),
+    ]);
+    const r = analyze(s);
+    expect(Math.abs(r.blocks.find((b) => posKey(b.pos) === '2,1,1')!.rpm!)).toBe(200);
+    const c = speedCheck(s, r);
+    expect(c.map((x) => x.key)).toEqual(['speed:4,0,0']);
+    expect(c[0].edits).toEqual([{ kind: 'set-nbt-int', pos: [4, 0, 0], tag: 'ScrollValue', value: -128 }]);
+  });
+
   it('skips a controller that is not driven', () => {
     const s = sch([ctrl(CTRL, 16), large([5, 1, 0], 'z'), small([6, 2, 0], 'z'), press([6, 2, 1], 'south')]);
     expect(speedCheck(s, analyze(s))).toEqual([]);

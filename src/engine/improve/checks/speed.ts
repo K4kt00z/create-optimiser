@@ -1,5 +1,6 @@
 import type { Candidate, Check, Edit } from '../types';
 import { analyze } from '../../analyze';
+import { buildGraph } from '../../kinetics/graph';
 import { posKey, type AnalysisReport, type NetworkReport, type Schematic, type Vec3 } from '../../types';
 import type { Overrides } from '../../kinetics/sources';
 import { applyEdits } from '../edits';
@@ -7,6 +8,8 @@ import { fill, verify } from '../verify';
 
 const MAX_RPM = 256;
 const EPS = 1e-9;
+/** Tolerance for the fill-limit comparison (spec). */
+const FILL_TOL = 1e-6;
 /** Verification attempts per target: the solved bound, then at most 8 steps down. */
 const ATTEMPTS = 9;
 const MARGIN_WARNING = "Kept 10% spare because this network's capacity is assumed.";
@@ -17,6 +20,42 @@ const limitOf = (n: NetworkReport) => (n.assumed ? 0.9 : 1);
 const setScroll = (pos: Vec3, value: number): Edit[] => [{ kind: 'set-nbt-int', pos, tag: 'ScrollValue', value }];
 
 interface Target { pos: Vec3; motor: boolean; value: number }
+
+/**
+ * Stress pools: a rotation speed controller's cog-side network shares the controller side's pool (transitively, as in
+ * computeStress). Returns, per network id, the pool's member networks and its key: the lowest posKey over all blocks
+ * of all its networks.
+ */
+function pools(s: Schematic, report: AnalysisReport): Map<number, { members: Set<number>; key: string }> {
+  const netAt = new Map<string, number>();
+  for (const b of report.blocks) if (b.network !== undefined && !netAt.has(posKey(b.pos))) netAt.set(posKey(b.pos), b.network);
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    let r = x;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(x, r);
+    return r;
+  };
+  const g = buildGraph(s);
+  for (const es of g.edges) for (const e of es) {
+    if (e.kind !== 'controller') continue;
+    const a = netAt.get(posKey(g.nodes[e.from].block.pos)), b = netAt.get(posKey(g.nodes[e.to].block.pos));
+    if (a === undefined || b === undefined) continue;
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  }
+  const byRoot = new Map<number, { members: Set<number>; key: string }>();
+  for (const [k, n] of netAt) {
+    const r = find(n);
+    let p = byRoot.get(r);
+    if (!p) byRoot.set(r, (p = { members: new Set(), key: k }));
+    p.members.add(n);
+    if (k < p.key) p.key = k;
+  }
+  const out = new Map<number, { members: Set<number>; key: string }>();
+  for (const n of netAt.values()) out.set(n, byRoot.get(find(n))!);
+  return out;
+}
 
 function targets(s: Schematic): Target[] {
   const out: Target[] = [];
@@ -68,12 +107,7 @@ export const speedCheck: Check = (s, report, overrides?: Overrides) => {
   const out: Candidate[] = [];
   const blocks = new Map(report.blocks.map((b) => [posKey(b.pos), b]));
   const nets = new Map(report.networks.map((n) => [n.id, n]));
-  const firstOf = new Map<number, string>();
-  for (const b of report.blocks) {
-    if (b.network === undefined) continue;
-    const k = posKey(b.pos), f = firstOf.get(b.network);
-    if (f === undefined || k < f) firstOf.set(b.network, k);
-  }
+  const poolOf = pools(s, report);
 
   for (const t of targets(s)) {
     const br = blocks.get(posKey(t.pos));
@@ -88,11 +122,12 @@ export const speedCheck: Check = (s, report, overrides?: Overrides) => {
     const p = c < MAX_RPM ? c + 1 : c - 1;
     const probe = analyze(applyEdits(s, setScroll(t.pos, sign * p)), overrides);
     const { bound, affected } = solveBound(report, probe, c, p);
-    affected.add(pool.id);
+    const poolInfo = poolOf.get(pool.id)!;
+    for (const n of poolInfo.members) affected.add(n);
 
     const opts = fix ? { allowSlower: true, fixesOverstress: true } : undefined;
     const fits = (after: AnalysisReport) => after.networks.every((n) =>
-      !affected.has(n.id) || (!n.overstressed && fill(n) <= limitOf(n) + EPS));
+      !affected.has(n.id) || (!n.overstressed && fill(n) <= limitOf(n) + FILL_TOL));
 
     let found: number | undefined;
     let margin = false;
@@ -120,7 +155,7 @@ export const speedCheck: Check = (s, report, overrides?: Overrides) => {
         : `Its network has stress capacity to spare: at ${found} RPM everything it drives runs faster and still fits.`,
       edits: setScroll(t.pos, sign * found),
       blocks: [t.pos],
-      exclusiveGroup: `pool:${firstOf.get(br.network)}`,
+      exclusiveGroup: `pool:${poolInfo.key}`,
     };
     if (opts) cand.opts = opts;
     if (margin) cand.warnings = [MARGIN_WARNING];
