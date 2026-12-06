@@ -1,0 +1,107 @@
+import { describe, it, expect } from 'vitest';
+import { buildGraph } from '../../src/engine/kinetics/graph';
+import { resolveSources } from '../../src/engine/kinetics/sources';
+import type { BlockInstance, Schematic, Vec3 } from '../../src/engine/types';
+
+type B = { pos: Vec3; id: string; props?: Record<string, string>; nbt?: Record<string, unknown> };
+const sch = (blocks: B[]): Schematic => ({
+  size: [64, 8, 8],
+  blocks: blocks.map((b): BlockInstance => ({ pos: b.pos, id: b.id, props: b.props ?? {}, nbt: b.nbt })),
+});
+const run = (blocks: B[], o?: Parameters<typeof resolveSources>[1]) => {
+  const s = sch(blocks);
+  return resolveSources(buildGraph(s), o, s);
+};
+
+describe('resolveSources', () => {
+  it('creative motor signed by facing', () => {
+    const e = run([{ pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'east' }, nbt: { ScrollValue: 64 } }]).sources[0];
+    expect(e.rpm).toBe(64);
+    expect(e.capacityPerRpm).toBe(16384);
+    expect(e.assumed).toBe(false);
+    const w = run([{ pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'west' }, nbt: { ScrollValue: 64 } }]).sources[0];
+    expect(w.rpm).toBe(-64);
+  });
+
+  it('motor defaults to 16 rpm', () => {
+    expect(run([{ pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'up' } }]).sources[0].rpm).toBe(16);
+  });
+
+  it('small water wheel without FlowScore is assumed', () => {
+    const s = run([{ pos: [0, 0, 0], id: 'create:water_wheel', props: { axis: 'x' } }]).sources[0];
+    expect(s.rpm).toBe(8);
+    expect(s.capacityPerRpm).toBe(32);
+    expect(s.assumed).toBe(true);
+    expect(s.assumption).toMatchObject({ kind: 'water_wheel', key: '0,0,0', value: 1 });
+  });
+
+  it('large water wheel with FlowScore -1', () => {
+    const s = run([{ pos: [0, 0, 0], id: 'create:large_water_wheel', props: { axis: 'x' }, nbt: { FlowScore: -1 } }]).sources[0];
+    expect(s.rpm).toBe(-4);
+    expect(s.capacityPerRpm).toBe(128);
+    expect(s.assumed).toBe(false);
+  });
+
+  it('water wheel override', () => {
+    const s = run([{ pos: [0, 0, 0], id: 'create:water_wheel', props: { axis: 'x' } }], { waterWheelFlow: { '0,0,0': 0.5 } }).sources[0];
+    expect(s.rpm).toBe(4);
+    expect(s.assumed).toBe(false);
+  });
+
+  it('steam engine with EnginePower 1', () => {
+    const r = run([
+      { pos: [0, 0, 0], id: 'create:steam_engine', props: { facing: 'north', face: 'wall' } },
+      { pos: [0, 1, 0], id: 'create:powered_shaft', props: { axis: 'x' }, nbt: { EnginePower: 1 } },
+    ]);
+    expect(r.sources).toHaveLength(1);
+    expect(r.sources[0].rpm).toBe(64);
+    expect(r.sources[0].capacityPerRpm).toBe(256);
+    expect(r.sources[0].assumed).toBe(false);
+    expect(r.warnings).toHaveLength(0);
+  });
+
+  it('steam engine with EnginePower 0.5', () => {
+    const s = run([{ pos: [0, 1, 0], id: 'create:powered_shaft', props: { axis: 'x' }, nbt: { EnginePower: 0.5 } }]).sources[0];
+    expect(s.rpm).toBe(48);
+    expect(s.capacityPerRpm).toBeCloseTo(512 / 3);
+  });
+
+  it('steam engine direction -1 flips sign; default assumed', () => {
+    const s = run([{ pos: [0, 1, 0], id: 'create:powered_shaft', props: { axis: 'x' }, nbt: { Direction: -1 } }]).sources[0];
+    expect(s.rpm).toBe(-64);
+    expect(s.assumed).toBe(true);
+    expect(s.assumption?.kind).toBe('steam_engine');
+  });
+
+  it('engine without shaft warns', () => {
+    const r = run([{ pos: [3, 0, 0], id: 'create:steam_engine', props: { facing: 'north', face: 'wall' } }]);
+    expect(r.sources).toHaveLength(0);
+    expect(r.warnings[0]).toMatchObject({ code: 'engine-no-shaft', pos: [3, 0, 0] });
+  });
+
+  it('windmill with 40 sails', () => {
+    const blocks: B[] = [{ pos: [0, 0, 0], id: 'create:windmill_bearing', props: { facing: 'east' } }];
+    for (let i = 0; i < 40; i++) blocks.push({ pos: [1 + (i % 8), i >> 3, 0], id: 'create:sail', props: {} });
+    blocks.push({ pos: [20, 0, 0], id: 'create:sail', props: {} }); // disconnected
+    const s = run(blocks).sources[0];
+    expect(s.rpm).toBe(5);
+    expect(s.assumed).toBe(true);
+    expect(s.capacityPerRpm).toBe(512);
+    expect(s.assumption?.kind).toBe('windmill');
+  });
+
+  it('windmill LastGenerated and override', () => {
+    const b: B = { pos: [0, 0, 0], id: 'create:windmill_bearing', props: { facing: 'east' }, nbt: { LastGenerated: -12 } };
+    expect(run([b]).sources[0].rpm).toBe(12);
+    expect(run([b], { windmillRpm: { '0,0,0': 3 } }).sources[0]).toMatchObject({ rpm: 3, assumed: false });
+  });
+
+  it('hand crank excluded by default, included with manualCranks', () => {
+    const b: B = { pos: [0, 0, 0], id: 'create:hand_crank', props: { facing: 'up' } };
+    expect(run([b]).sources).toHaveLength(0);
+    const s = run([b], { manualCranks: true }).sources[0];
+    expect(s.rpm).toBe(32);
+    expect(s.capacityPerRpm).toBe(8);
+    expect(s.assumption?.kind).toBe('hand_crank');
+  });
+});
