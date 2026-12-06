@@ -8,12 +8,12 @@ Everything runs in your browser. Your file never leaves your computer: there is 
 
 1. In Minecraft, save your build with Create's Schematic and Quill. This gives you a `.nbt` file.
 2. Open the app and drop the `.nbt` file onto the page (or click to pick it).
-3. Read the report next to the 3D view: Overview, Machines, Materials, Warnings and Assumptions. Click a row to highlight the block in the viewer.
+3. Read the report next to the 3D view: Overview, Machines, Materials, Warnings and Assumptions. Click a row, or a block in the 3D view, to highlight it and see its RPM, stress and network below the viewer.
 
 ## What the numbers mean
 
-- **Stress units (SU)**: a network shows used / capacity. Capacity comes from the power sources, used is the sum of the stress of everything attached. Going over capacity is shown as "Overstressed".
-- **RPM**: the rotation speed at a block after gearing, with sign for direction.
+- **Stress units (SU)**: a network shows used / capacity. Capacity comes from the power sources, used is the sum of the stress of everything attached. Going over capacity is shown as "Overstressed": as in Create, the whole network stops, so its machines are listed as stopped.
+- **RPM**: the rotation speed at a block after gearing (shown without direction).
 - **Ops/min**: operations per minute a machine could do at its RPM. A leading "≈" means the figure is approximate.
 - **Bottleneck (★)**: the machine in a chain that limits throughput.
 - **assumed**: the schematic does not store the value (for example water wheel flow or steam engine efficiency), so a default was used. Change it in the Assumptions tab and the report is recomputed.
@@ -28,6 +28,8 @@ Everything runs in your browser. Your file never leaves your computer: there is 
 - All values are Create 6.0.10 defaults. Servers with changed configs will differ.
 - Belt and chain conveyor links between conveyors are not modelled.
 - Sloped belts are drawn flat.
+- Windmill rotation direction is not modelled. Two windmills, or a windmill and another source, on one network may show a false direction conflict.
+- Steam engine efficiency is not read from the blaze burners. It defaults to 1 (full power), is marked assumed, and can be changed in the Assumptions tab.
 
 ## Development
 
