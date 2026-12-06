@@ -1,4 +1,5 @@
-import type { AnalysisReport, Vec3 } from '../types';
+import type { AnalysisReport, Schematic, Vec3 } from '../types';
+import type { Overrides } from '../kinetics/sources';
 
 /** A position-addressed change to a schematic. Positions refer to the schematic as it is when the edit applies. */
 export type Edit =
@@ -37,3 +38,19 @@ export interface VerifyOptions {
 }
 
 export interface VerifyResult { ok: boolean; reasons: string[]; effect: Effect; after: AnalysisReport }
+
+export type Category = 'speed' | 'fix' | 'cost' | 'tidy' | 'size';
+
+export interface Candidate {
+  key: string;
+  category: Category;
+  title: string;
+  detail: string;
+  edits: Edit[];
+  blocks: Vec3[];
+  opts?: VerifyOptions;
+  exclusiveGroup?: string;
+  warnings?: string[];
+}
+
+export type Check = (s: Schematic, report: AnalysisReport, overrides?: Overrides) => Candidate[];
