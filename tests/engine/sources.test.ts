@@ -8,9 +8,9 @@ const sch = (blocks: B[]): Schematic => ({
   size: [64, 8, 8],
   blocks: blocks.map((b): BlockInstance => ({ pos: b.pos, id: b.id, props: b.props ?? {}, nbt: b.nbt })),
 });
-const run = (blocks: B[], o?: Parameters<typeof resolveSources>[1]) => {
+const run = (blocks: B[], o?: Parameters<typeof resolveSources>[2]) => {
   const s = sch(blocks);
-  return resolveSources(buildGraph(s), o, s);
+  return resolveSources(buildGraph(s), s, o);
 };
 
 describe('resolveSources', () => {
@@ -101,6 +101,19 @@ describe('resolveSources', () => {
     expect(run([b]).sources).toHaveLength(0);
     const s = run([b], { manualCranks: true }).sources[0];
     expect(s.rpm).toBe(32);
+    expect(s.capacityPerRpm).toBe(8);
+    expect(s.assumption?.kind).toBe('hand_crank');
+  });
+
+  it('steam engine with zero power gives rpm 0 and capacity 0', () => {
+    const b: B = { pos: [0, 1, 0], id: 'create:powered_shaft', props: { axis: 'x' }, nbt: { EnginePower: 0 } };
+    expect(run([b]).sources[0]).toMatchObject({ rpm: 0, capacityPerRpm: 0 });
+    const o = run([{ ...b, nbt: {} }], { engineEfficiency: { '0,1,0': 0 } }).sources[0];
+    expect(o).toMatchObject({ rpm: 0, capacityPerRpm: 0 });
+  });
+
+  it('valve handle uses the copper valve handle capacity', () => {
+    const s = run([{ pos: [0, 0, 0], id: 'create:copper_valve_handle', props: { axis: 'x' } }], { manualCranks: true }).sources[0];
     expect(s.capacityPerRpm).toBe(8);
     expect(s.assumption?.kind).toBe('hand_crank');
   });

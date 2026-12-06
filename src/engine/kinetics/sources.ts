@@ -59,9 +59,9 @@ function countSails(s: Schematic, pos: Vec3, facing: unknown): number {
 
 /**
  * Resolves every rotation source in the graph to a signed rpm and stress capacity per rpm.
- * `s` (the schematic) is only needed to count windmill sails; without it a windmill counts 0 sails.
+ * `s` is the schematic the graph was built from; it is needed to count windmill sails.
  */
-export function resolveSources(g: KGraph, o: Overrides = {}, s?: Schematic): { sources: Source[]; warnings: Warning[] } {
+export function resolveSources(g: KGraph, s: Schematic, o: Overrides = {}): { sources: Source[]; warnings: Warning[] } {
   const cap = loadStress().capacity;
   const sources: Source[] = [];
   const warnings: Warning[] = [];
@@ -92,7 +92,7 @@ export function resolveSources(g: KGraph, o: Overrides = {}, s?: Schematic): { s
       case 'windmill': {
         const ov = o.windmillRpm?.[key];
         const last = Math.abs(num(nbt.LastGenerated) ?? 0);
-        const rpm = ov ?? (last > 0 ? last : clamp(Math.floor((s ? countSails(s, b.pos, b.props.facing) : 0) / 8), 1, 16));
+        const rpm = ov ?? (last > 0 ? last : clamp(Math.floor(countSails(s, b.pos, b.props.facing) / 8), 1, 16));
         sources.push({ node: n.i, rpm, capacityPerRpm: cap['create:windmill_bearing'], assumed: ov === undefined, assumption: { kind: 'windmill', key, value: rpm } });
         break;
       }
@@ -112,8 +112,8 @@ export function resolveSources(g: KGraph, o: Overrides = {}, s?: Schematic): { s
         const dir = num(nbt.Direction) === -1 ? -1 : 1;
         sources.push({
           node: n.i,
-          rpm: dir * 16 * modifier,
-          capacityPerRpm: (cap['create:steam_engine'] * e) / modifier,
+          rpm: e > 0 ? dir * 16 * modifier : 0, // Create: no capacity, no speed
+          capacityPerRpm: (cap['create:steam_engine'] * Math.max(0, e)) / modifier,
           assumed: ov === undefined && given === undefined,
           assumption: { kind: 'steam_engine', key, value: e },
         });
@@ -122,7 +122,7 @@ export function resolveSources(g: KGraph, o: Overrides = {}, s?: Schematic): { s
       case 'hand_crank':
       case 'valve_handle':
         if (o.manualCranks === true) {
-          sources.push({ node: n.i, rpm: 32, capacityPerRpm: cap[def.id] ?? 8, assumed: true, assumption: { kind: 'hand_crank', key, value: 32 } });
+          sources.push({ node: n.i, rpm: 32, capacityPerRpm: cap[def.source === 'valve_handle' ? 'create:copper_valve_handle' : 'create:hand_crank'], assumed: true, assumption: { kind: 'hand_crank', key, value: 32 } });
         }
         break;
     }
