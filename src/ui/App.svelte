@@ -2,6 +2,7 @@
   import DropZone from './DropZone.svelte';
   import ReportTabs from './ReportTabs.svelte';
   import Credits from './Credits.svelte';
+  import Viewer from './Viewer.svelte';
   import { app } from './state.svelte';
 </script>
 
@@ -13,8 +14,7 @@
   <DropZone />
   {#if app.report}
     <div class="layout">
-      <!-- VIEWER SLOT: Task 12 mounts Viewer.svelte here -->
-      <div class="viewer" id="viewer-slot" aria-label="3D viewer placeholder">3D viewer placeholder</div>
+      <Viewer />
       <div class="report"><ReportTabs /></div>
     </div>
   {/if}
@@ -28,7 +28,6 @@
   h1 { margin: 0; font-size: 1.5rem; }
   .file { color: #566; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; flex: 1; }
-  .viewer { min-height: 360px; border: 1px dashed #ccd; border-radius: 6px; display: grid; place-items: center; color: #889; background: #f8f9fb; }
   .report { min-width: 0; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
 </style>
