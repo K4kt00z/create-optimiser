@@ -142,8 +142,10 @@ The **slowest machine per network** is flagged. No cross-machine item flow.
   github.com/soapinamicrowave/createworldofcolor) with its licence notice and credit shipped
   in the site and repo. Create's own models are All Rights Reserved, so shapes are our own
   simple geometry (full cubes, thin shafts, flat cog discs, etc.) with those textures
-  applied. Vanilla blocks and any Create block the pack lacks use flat colours (Mojang and
-  PACP textures are not redistributable). A colour-only mode stays available (colour by
+  applied. Vanilla blocks use textures from **Bray's World** (MIT, brays-packs,
+  github.com/brays-packs/brays-world) where that pack has them (161 block textures; it is a
+  partial Vanilla+ pack, so e.g. stone, planks, dirt are absent). Everything else uses flat
+  colours (Mojang and PACP textures are not redistributable). A colour-only mode stays available (colour by
   network / status). Loading the player's own resource pack is a later feature.
 
 ### Testing
