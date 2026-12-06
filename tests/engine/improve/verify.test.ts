@@ -49,7 +49,7 @@ describe('verify', () => {
     const r = run(motorPress(64), [scroll([0, 0, 0], 64)]);
     expect(r.ok).toBe(true);
     expect(r.reasons).toEqual([]);
-    expect(r.effect).toEqual({ machines: [], networks: [], materials: [], alsoFaster: [] });
+    expect(r.effect).toEqual({ machines: [], networks: [], materials: [], alsoFaster: [], alsoSlower: [] });
   });
 
   it('effect lists changed machines with before/after ops', () => {
@@ -175,5 +175,54 @@ describe('verify', () => {
     const r = run(motorPress(32), [{ kind: 'remove-block', pos: [5, 5, 5] }]);
     expect(r.ok).toBe(false);
     expect(r.reasons).toEqual(['edit target missing at 5,5,5']);
+  });
+
+  describe('unmodelled speed-sensitive blocks', () => {
+    const motorBelt = (rpm: number) => [motor([0, 0, 0], 'east', rpm), shaft([1, 0, 0], 'x'), belt([2, 0, 0], 'south')];
+    const drill = (pos: Vec3): B => ({ pos, id: 'create:mechanical_drill', props: { facing: 'east' } });
+
+    it('removing the shaft that feeds a belt disconnects it', () => {
+      const r = run(motorBelt(32), [{ kind: 'remove-block', pos: [1, 0, 0] }]);
+      expect(r.reasons).toEqual(['disconnects a machine']);
+      expect(r.effect.alsoSlower).toEqual([{ id: 'create:belt', count: 1 }]);
+    });
+
+    it('removing a belt itself disconnects it, even with allowSlower', () => {
+      const r = run(motorBelt(32), [{ kind: 'remove-block', pos: [2, 0, 0] }], { allowSlower: true });
+      expect(r.reasons).toEqual(['disconnects a machine']);
+    });
+
+    it('slowing a belt slows a machine (unless allowSlower)', () => {
+      const r = run(motorBelt(32), [scroll([0, 0, 0], 8)]);
+      expect(r.reasons).toEqual(['slows a machine']);
+      expect(r.effect.alsoSlower).toEqual([{ id: 'create:belt', count: 1 }]);
+      expect(run(motorBelt(32), [scroll([0, 0, 0], 8)], { allowSlower: true }).reasons).toEqual([]);
+    });
+
+    it('slowing a drill slows a machine', () => {
+      const blocks = [motor([0, 0, 0], 'east', 64), shaft([1, 0, 0], 'x'), drill([2, 0, 0])];
+      expect(run(blocks, [scroll([0, 0, 0], 8)]).reasons).toEqual(['slows a machine']);
+    });
+  });
+
+  it('a machine stopping completely disconnects it even with allowSlower', () => {
+    const r = run(motorPress(64), [{ kind: 'set-block', pos: [1, 0, 0], id: 'minecraft:stone', props: {}, keepNbt: false }], { allowSlower: true });
+    expect(r.reasons).toEqual(['disconnects a machine']);
+  });
+
+  it('a merged network reports fillBefore over all its before networks', () => {
+    // wheel + 2 presses (128 of 256 SU) and 3 presses + wheel (192 of 256), joined by a shaft where stone was.
+    // Σused/Σcapacity before = 320/512 = after's fill, so no entry (the first network alone would say 0.5 → 0.625).
+    const wheel = (x: number, facing: string): B => ({ pos: [x, 0, 0], id: 'create:water_wheel', props: { facing } });
+    const s = sch([
+      wheel(0, 'east'), press([1, 0, 0]), shaft([2, 0, 0], 'x'), press([3, 0, 0]), stone([4, 0, 0]),
+      press([5, 0, 0]), shaft([6, 0, 0], 'x'), press([7, 0, 0]), shaft([8, 0, 0], 'x'), press([9, 0, 0]), wheel(10, 'west'),
+    ]);
+    const before = analyze(s);
+    expect(before.networks.map((n) => [n.used, n.capacity])).toEqual([[128, 256], [192, 256]]);
+    const r = verify(s, before, [{ kind: 'set-block', pos: [4, 0, 0], id: 'create:shaft', props: { axis: 'x' }, keepNbt: false }], undefined);
+    expect(r.after.networks.map((n) => [n.used, n.capacity])).toEqual([[320, 512]]);
+    expect(r.effect.networks).toEqual([]);
+    expect(r.reasons).toEqual(['disconnects a machine']); // machines of two networks now share one
   });
 });

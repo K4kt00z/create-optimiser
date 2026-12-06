@@ -41,7 +41,7 @@ export function unmodelledSpeedSensitive(id: string, rpm: number): boolean {
 }
 
 /** used / capacity; capacity 0 → 0 if nothing is used, else Infinity. */
-export const fill = (n: NetworkReport) => (n.capacity > 0 ? n.used / n.capacity : n.used > 0 ? Infinity : 0);
+export const fill = (n: { used: number; capacity: number }) => (n.capacity > 0 ? n.used / n.capacity : n.used > 0 ? Infinity : 0);
 
 const differs = (a: number, b: number) => a !== b && !(Math.abs(a - b) <= EPS);
 const differsN = (a: number | null, b: number | null) => (a === null || b === null ? a !== b : differs(a, b));
@@ -71,7 +71,45 @@ function same(a: unknown, b: unknown): boolean {
 
 const sameBlock = (a: BlockInstance, b: BlockInstance) => a.id === b.id && same(a.props, b.props) && same(a.nbt, b.nbt);
 
-const emptyEffect = (): Effect => ({ machines: [], networks: [], materials: [], alsoFaster: [] });
+const emptyEffect = (): Effect => ({ machines: [], networks: [], materials: [], alsoFaster: [], alsoSlower: [] });
+
+const byCountThenId = (m: Map<string, number>) => [...m].map(([id, count]) => ({ id, count }))
+  .sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+/** Before-side indexes, cached per before report / schematic (verify runs many times against the same build). */
+interface ReportIndex {
+  blocks: Map<string, BlockReport>;
+  nets: Map<number, NetworkReport>;
+  /** first block of each network, posKey order */
+  firstOf: Map<number, BlockReport>;
+}
+const reportCache = new WeakMap<AnalysisReport, ReportIndex>();
+const schematicCache = new WeakMap<Schematic, Map<string, BlockInstance>>();
+
+function reportIndex(r: AnalysisReport): ReportIndex {
+  let x = reportCache.get(r);
+  if (!x) {
+    const firstOf = new Map<number, BlockReport>();
+    const firstKey = new Map<number, string>();
+    const blocks = new Map<string, BlockReport>();
+    for (const b of r.blocks) {
+      const k = posKey(b.pos);
+      if (!blocks.has(k)) blocks.set(k, b);
+      if (b.network === undefined) continue;
+      const f = firstKey.get(b.network);
+      if (f === undefined || k < f) { firstKey.set(b.network, k); firstOf.set(b.network, b); }
+    }
+    x = { blocks, nets: new Map(r.networks.map((n) => [n.id, n])), firstOf };
+    reportCache.set(r, x);
+  }
+  return x;
+}
+
+function schematicIndex(s: Schematic): Map<string, BlockInstance> {
+  let x = schematicCache.get(s);
+  if (!x) schematicCache.set(s, (x = indexBy(s.blocks, (b) => posKey(b.pos))));
+  return x;
+}
 
 function indexBy<T>(items: T[], key: (t: T) => string): Map<string, T> {
   const m = new Map<string, T>();
@@ -113,21 +151,22 @@ export function verify(
   const reasons: string[] = [];
   const effect = emptyEffect();
 
-  const beforeBlocks = indexBy(beforeReport.blocks, (b) => posKey(b.pos));
-  const beforeNets = new Map(beforeReport.networks.map((n) => [n.id, n]));
+  const { blocks: beforeBlocks, nets: beforeNets, firstOf } = reportIndex(beforeReport);
   const afterNets = new Map(after.networks.map((n) => [n.id, n]));
   const beforeNetOf = (b: BlockReport | undefined) => (b?.network === undefined ? undefined : beforeNets.get(b.network));
 
   // Per after-network: what its blocks' before networks were, and its first block (posKey order, before coordinates).
-  interface Agg { hadOver: boolean; hadNotOver: boolean; hadConflict: boolean; hadNotConflict: boolean; first?: string; firstOld?: string; firstPos?: Vec3; firstOldPos?: Vec3; oldNet?: NetworkReport }
+  interface Agg { hadOver: boolean; hadNotOver: boolean; hadConflict: boolean; hadNotConflict: boolean; first?: string; firstOld?: string; firstPos?: Vec3; firstOldPos?: Vec3; oldNets: Set<NetworkReport> }
   const agg = new Map<number, Agg>();
   const hitBeforeNets = new Set<number>();
+  const afterBlocks = new Map<string, BlockReport>();
   let overMax = false;
   const reversed = new Set<string>();
   const faster = new Map<string, number>();
 
   for (const a of after.blocks) {
     const key = bKey(a.pos);
+    if (!afterBlocks.has(key)) afterBlocks.set(key, a);
     const b = beforeBlocks.get(key);
     if (a.overMax && !b?.overMax) overMax = true;
 
@@ -141,14 +180,15 @@ export function verify(
 
     if (a.network === undefined || !afterNets.has(a.network)) continue;
     let g = agg.get(a.network);
-    if (!g) agg.set(a.network, (g = { hadOver: false, hadNotOver: false, hadConflict: false, hadNotConflict: false }));
+    if (!g) agg.set(a.network, (g = { hadOver: false, hadNotOver: false, hadConflict: false, hadNotConflict: false, oldNets: new Set() }));
     if (g.first === undefined || key < g.first) { g.first = key; g.firstPos = toBefore(a.pos); }
     const bn = beforeNetOf(b);
     if (bn) {
       hitBeforeNets.add(bn.id);
       if (bn.overstressed) g.hadOver = true; else g.hadNotOver = true;
       if (bn.status === 'conflict') g.hadConflict = true; else g.hadNotConflict = true;
-      if (g.firstOld === undefined || key < g.firstOld) { g.firstOld = key; g.firstOldPos = toBefore(a.pos); g.oldNet = bn; }
+      g.oldNets.add(bn);
+      if (g.firstOld === undefined || key < g.firstOld) { g.firstOld = key; g.firstOldPos = toBefore(a.pos); }
     }
   }
 
@@ -180,10 +220,8 @@ export function verify(
     }
     const ob = ops(m), oa = ops(a);
     const toZero = Math.abs(m.rpm) > EPS && !(Math.abs(a.rpm) > EPS);
-    if (!opts.allowSlower) {
-      if (toZero) disconnects = true;
-      else if ((a.stopped && !m.stopped) || (ob !== null && (oa === null || oa < ob - EPS))) slows = true;
-    }
+    if (toZero) disconnects = true; // a stop is never excused, even by allowSlower
+    else if (!opts.allowSlower && ((a.stopped && !m.stopped) || (ob !== null && (oa === null || oa < ob - EPS)))) slows = true;
     const mappedA = b2a.get(m.network), mappedB = a2b.get(a.network);
     if ((mappedA !== undefined && mappedA !== a.network) || (mappedB !== undefined && mappedB !== m.network)) disconnects = true;
     b2a.set(m.network, a.network);
@@ -197,9 +235,21 @@ export function verify(
     }
   }
 
+  // Unmodelled speed-sensitive blocks (belts, drills, fans, …): slower, stopped or gone counts like a machine.
+  const slower = new Map<string, number>();
+  for (const b of beforeReport.blocks) {
+    if (b.rpm === undefined || !(Math.abs(b.rpm) > EPS) || !unmodelledSpeedSensitive(b.id, b.rpm)) continue;
+    const a = afterBlocks.get(posKey(b.pos));
+    const rpm = a?.rpm === undefined ? 0 : Math.abs(a.rpm);
+    if (!(rpm < Math.abs(b.rpm) - EPS)) continue;
+    slower.set(b.id, (slower.get(b.id) ?? 0) + 1);
+    if (!(rpm > EPS)) disconnects = true;
+    else if (!opts.allowSlower) slows = true;
+  }
+
   // Rule: unrelated blocks (compared on the schematics, so non-kinetic blocks and NBT count too).
   let unrelated = false;
-  const beforeIdx = indexBy(before.blocks, (b) => posKey(b.pos));
+  const beforeIdx = schematicIndex(before);
   const afterIdx = indexBy(afterSchematic.blocks, (b) => bKey(b.pos));
   for (const [key, b] of beforeIdx) {
     if (addressed.has(key)) continue;
@@ -220,21 +270,16 @@ export function verify(
   for (const n of after.networks) {
     const g = agg.get(n.id);
     if (!g) continue;
-    const fillBefore = g.oldNet ? fill(g.oldNet) : 0;
+    let used = 0, capacity = 0, assumed = n.assumed;
+    for (const o of g.oldNets) { used += o.used; capacity += o.capacity; assumed ||= o.assumed; }
+    const fillBefore = fill({ used, capacity });
     const fillAfter = fill(n);
-    if (differs(fillBefore, fillAfter)) {
-      effect.networks.push({ pos: (g.firstOldPos ?? g.firstPos)!, fillBefore, fillAfter, assumed: n.assumed || !!g.oldNet?.assumed });
-    }
+    if (differs(fillBefore, fillAfter)) effect.networks.push({ pos: (g.firstOldPos ?? g.firstPos)!, fillBefore, fillAfter, assumed });
   }
   // Before networks none of whose blocks are in a network any more.
-  const firstOfGone = new Map<number, BlockReport>();
-  for (const b of beforeReport.blocks) {
-    if (b.network === undefined || hitBeforeNets.has(b.network) || !beforeNets.has(b.network)) continue;
-    const f = firstOfGone.get(b.network);
-    if (!f || posKey(b.pos) < posKey(f.pos)) firstOfGone.set(b.network, b);
-  }
-  for (const [id, b] of firstOfGone) {
-    const n = beforeNets.get(id)!;
+  for (const [id, b] of firstOf) {
+    const n = beforeNets.get(id);
+    if (!n || hitBeforeNets.has(id)) continue;
     if (differs(fill(n), 0)) effect.networks.push({ pos: b.pos, fillBefore: fill(n), fillAfter: 0, assumed: n.assumed });
   }
 
@@ -244,8 +289,8 @@ export function verify(
   effect.materials = [...counts].filter(([, d]) => d !== 0).map(([id, delta]) => ({ id, delta }))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-  effect.alsoFaster = [...faster].map(([id, count]) => ({ id, count }))
-    .sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  effect.alsoFaster = byCountThenId(faster);
+  effect.alsoSlower = byCountThenId(slower);
 
   if (before.size.some((v, i) => v !== afterSchematic.size[i]) || shift.some((v) => v !== 0)) {
     effect.size = { before: [...before.size], after: [...afterSchematic.size], offset: shift };

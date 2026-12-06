@@ -14,15 +14,26 @@ export type Edit =
 export interface Effect {
   /** opsBefore/After: opsPerMin, 0 when the machine is stopped (overstress/conflict), null when not modelled or rpm 0. */
   machines: { pos: Vec3; id: string; rpmBefore: number; rpmAfter: number; opsBefore: number | null; opsAfter: number | null; approximate: boolean }[];
-  /** fill = used / capacity (capacity 0: 0 if used 0, else Infinity); `pos` is the network's first block in posKey order. */
+  /**
+   * fill = used / capacity (capacity 0: 0 if used 0, else Infinity); `pos` is the network's first block in posKey order.
+   * When an after-network spans several before-networks, fillBefore = Σ used / Σ capacity over them (assumed if any is).
+   */
   networks: { pos: Vec3; fillBefore: number; fillAfter: number; assumed: boolean }[];
   /** block count changes, sorted by id */
   materials: { id: string; delta: number }[];
   /** unmodelled speed-sensitive blocks whose |rpm| increased; sorted desc by count, then id */
   alsoFaster: { id: string; count: number }[];
+  /** unmodelled speed-sensitive blocks whose |rpm| decreased (to 0 or removed included); sorted like alsoFaster */
+  alsoSlower: { id: string; count: number }[];
   size?: { before: Vec3; after: Vec3; offset: Vec3 };
 }
 
-export interface VerifyOptions { allowSlower?: boolean; fixesOverstress?: boolean; trimOffset?: Vec3 }
+export interface VerifyOptions {
+  /** excuses lower rates / lower |rpm| and a machine becoming `stopped`; never a machine or block going to rpm 0 */
+  allowSlower?: boolean;
+  /** reserved; the speed check verifies the fixed pool itself */
+  fixesOverstress?: boolean;
+  trimOffset?: Vec3;
+}
 
 export interface VerifyResult { ok: boolean; reasons: string[]; effect: Effect; after: AnalysisReport }
