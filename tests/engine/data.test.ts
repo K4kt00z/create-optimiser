@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { loadStress, blockDef, allBlockDefs, isKnownNonKinetic, DYE_COLOURS } from '../../src/engine/data';
+import {
+  loadStress, blockDef, allBlockDefs, isKnownNonKinetic, DYE_COLOURS, BLOCK_KINDS, SHAFT_FACES, AXIS_SOURCES, SOURCE_KINDS,
+} from '../../src/engine/data';
+import blocksJson from '../../src/data/blocks.json';
 
 describe('stress table', () => {
   it('has Create 6.0.10 impact and capacity values', () => {
@@ -80,5 +83,27 @@ describe('isKnownNonKinetic', () => {
     expect(isKnownNonKinetic('create:andesite_casing')).toBe(true);
     expect(isKnownNonKinetic('create:shaft')).toBe(false);
     expect(isKnownNonKinetic('createaddition:electric_motor')).toBe(false);
+  });
+});
+
+describe('blocks.json schema', () => {
+  const has = (list: readonly string[], v: unknown) => typeof v === 'string' && list.includes(v);
+  it('every entry uses only values from the BlockDef unions', () => {
+    const raw = blocksJson as unknown as Record<string, unknown>[];
+    expect(raw.length).toBeGreaterThan(0);
+    for (const d of raw) {
+      const id = String(d.id);
+      expect(typeof d.id, 'id').toBe('string');
+      expect(has(BLOCK_KINDS, d.kind), `${id} kind ${String(d.kind)}`).toBe(true);
+      expect(has(SHAFT_FACES, d.shaftFaces), `${id} shaftFaces ${String(d.shaftFaces)}`).toBe(true);
+      if ('axis' in d) expect(has(AXIS_SOURCES, d.axis), `${id} axis ${String(d.axis)}`).toBe(true);
+      if ('source' in d) expect(has(SOURCE_KINDS, d.source), `${id} source ${String(d.source)}`).toBe(true);
+      if ('cog' in d) expect(has(['small', 'large'], d.cog), `${id} cog ${String(d.cog)}`).toBe(true);
+    }
+  });
+
+  it('the check rejects an unknown value', () => {
+    expect(has(BLOCK_KINDS, 'shafts')).toBe(false);
+    expect(has(SHAFT_FACES, undefined)).toBe(false);
   });
 });

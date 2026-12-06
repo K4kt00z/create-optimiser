@@ -4,10 +4,12 @@ import blocksJson from '../data/blocks.json';
 /** Stress units from Create 6.0.10 `CStress.set*` (AllBlocks.java, BuilderTransformers.java). Capacity is per RPM. */
 export interface StressTable { impact: Record<string, number>; capacity: Record<string, number> }
 
-export type BlockKind =
-  | 'shaft' | 'cog' | 'large_cog' | 'encased_cog' | 'encased_large_cog'
-  | 'gearbox' | 'clutch' | 'gearshift' | 'chain_drive' | 'adjustable_chain_gearshift'
-  | 'belt' | 'speed_controller' | 'source' | 'consumer' | 'passthrough' | 'unsupported';
+export const BLOCK_KINDS = [
+  'shaft', 'cog', 'large_cog', 'encased_cog', 'encased_large_cog',
+  'gearbox', 'clutch', 'gearshift', 'chain_drive', 'adjustable_chain_gearshift',
+  'belt', 'speed_controller', 'source', 'consumer', 'passthrough', 'unsupported',
+] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
 
 /**
  * Faces that accept a shaft, from each block's `hasShaftTowards`.
@@ -22,9 +24,11 @@ export type BlockKind =
  * - down / up:           only that face
  * - none:                no shaft; connects only as a cog, or not at all
  */
-export type ShaftFaces =
-  | 'axis' | 'axis_if_props' | 'axis_if_pulley' | 'facing' | 'facing_back' | 'facing_back_or_axis'
-  | 'facing_cw' | 'perpendicular' | 'down' | 'up' | 'none';
+export const SHAFT_FACES = [
+  'axis', 'axis_if_props', 'axis_if_pulley', 'facing', 'facing_back', 'facing_back_or_axis',
+  'facing_cw', 'perpendicular', 'down', 'up', 'none',
+] as const;
+export type ShaftFaces = (typeof SHAFT_FACES)[number];
 
 /**
  * Where the rotation axis (`getRotationAxis`) comes from in block state.
@@ -35,9 +39,16 @@ export type ShaftFaces =
  * - belt: Y if `slope=sideways`, else `horizontal_facing_cw`;
  * - horizontal_axis_or_vertical: sequenced gearshift — Y if `vertical=true`, else `horizontal_axis`.
  */
-export type AxisSource =
-  | 'prop_axis' | 'facing' | 'horizontal_facing' | 'horizontal_facing_cw' | 'horizontal_axis' | 'y'
-  | 'directional_axis' | 'facing_if_horizontal' | 'belt' | 'horizontal_axis_or_vertical';
+export const AXIS_SOURCES = [
+  'prop_axis', 'facing', 'horizontal_facing', 'horizontal_facing_cw', 'horizontal_axis', 'y',
+  'directional_axis', 'facing_if_horizontal', 'belt', 'horizontal_axis_or_vertical',
+] as const;
+export type AxisSource = (typeof AXIS_SOURCES)[number];
+
+export const SOURCE_KINDS = [
+  'creative_motor', 'water_wheel', 'large_water_wheel', 'windmill', 'steam_engine', 'hand_crank', 'valve_handle',
+] as const;
+export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 export interface BlockDef {
   id: string; kind: BlockKind;
@@ -45,7 +56,7 @@ export interface BlockDef {
   cog?: 'small' | 'large';      // meshes as a cog: cogwheels, encased cogwheels, and ICogWheel machines (mixer, millstone, pump, arm, crafter, display board)
   axis?: AxisSource;            // rotation axis source; absent only for the non-rotating steam_engine
   // steam_engine is not IRotate: it only carries the capacity key. The rotating source node is powered_shaft.
-  source?: 'creative_motor' | 'water_wheel' | 'large_water_wheel' | 'windmill' | 'steam_engine' | 'hand_crank' | 'valve_handle';
+  source?: SourceKind;
   machine?: string;             // key into machines.json
   ref: string;                  // Create source file (relative to com/simibubi/create/) defining the shaft/cog behaviour
 }
