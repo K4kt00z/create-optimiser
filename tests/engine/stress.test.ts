@@ -39,6 +39,17 @@ describe('computeStress', () => {
     expect(st[0]).toMatchObject({ capacity: 256, used: 320, overstressed: true, assumed: true });
   });
 
+  it('capacity uses each source\'s own generated speed, not the network speed', () => {
+    // Create: getActualCapacityOf = capacity × |getGeneratedSpeed()|. Motor 16 RPM drives the line at 16; the
+    // water wheel (FlowScore 1) still only generates 8 RPM → 16384×16 + 32×8.
+    const wheel: B = { pos: [0, 0, 0], id: 'create:water_wheel', props: { facing: 'east' }, nbt: { FlowScore: 1 } };
+    // ScrollValue −16 facing west turns the same way as the wheel (+16 would be a direction conflict).
+    const { st, sol } = run([wheel, shaft([1, 0, 0], 'x'), motor([2, 0, 0], 'west', -16)]);
+    expect(sol.networks[0].status).toBe('ok');
+    expect(Math.abs(sol.rpm[0])).toBe(16);
+    expect(st[0].capacity).toBe(16384 * 16 + 32 * 8);
+  });
+
   it('no-source network is never overstressed', () => {
     const { st } = run([shaft([0, 0, 0], 'x'), press([1, 0, 0])]);
     expect(st[0].capacity).toBe(0);

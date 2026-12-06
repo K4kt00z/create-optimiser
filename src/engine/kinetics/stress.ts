@@ -6,7 +6,7 @@ import type { Source } from './sources';
 export interface NetworkStress { network: number; capacity: number; used: number; overstressed: boolean; assumed: boolean }
 
 /**
- * Stress per network (same order as `sol.networks`). capacity = Σ capacityPerRpm × |rpm| of the sources;
+ * Stress per network (same order as `sol.networks`). capacity = Σ capacityPerRpm × |generated rpm| of the sources (KineticBlockEntity.getActualCapacityOf);
  * used = Σ impact × |rpm| of every node. The cog side of a rotation speed controller shares the controller's stress
  * pool (resolved transitively): its consumers count towards the controller side's `used`, and both networks report
  * the same pooled values. `overstressed` is never set for a pool whose root network has no source.
@@ -30,7 +30,7 @@ export function computeStress(g: KGraph, sol: KineticSolution, sources: Source[]
 
   for (const s of sources) {
     const root = find(sol.networkOf[s.node]);
-    capacity[root] += s.capacityPerRpm * Math.abs(sol.rpm[s.node]);
+    capacity[root] += s.capacityPerRpm * Math.abs(s.rpm); // Create: capacity × |generated speed|, not network speed
     if (s.assumed) assumed[root] = true;
   }
   for (const node of g.nodes) {
