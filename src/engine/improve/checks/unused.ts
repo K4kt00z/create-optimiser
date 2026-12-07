@@ -1,16 +1,14 @@
 import type { Candidate, Check, Edit } from '../types';
-import { blockDef, isKnownNonKinetic, type BlockKind } from '../../data';
+import type { BlockKind } from '../../data';
 import { posKey, type Vec3 } from '../../types';
 import { buildGraph } from '../../kinetics/graph';
-import { DIR_VEC, shaftFaces } from '../../kinetics/faces';
+import { neighbours } from './neighbours';
 
 const TRANSMISSION = new Set<BlockKind>([
   'shaft', 'cog', 'large_cog', 'encased_cog', 'encased_large_cog', 'gearbox', 'chain_drive',
   'adjustable_chain_gearshift', 'clutch', 'gearshift',
 ]);
 const GAUGES = new Set(['create:speedometer', 'create:stressometer']);
-
-const FACES: Vec3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 const cmp = (a: Vec3, b: Vec3) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const fmt = (p: Vec3) => `${p[0]}, ${p[1]}, ${p[2]}`;
@@ -22,26 +20,12 @@ const fmt = (p: Vec3) => `${p[0]}, ${p[1]}, ${p[2]}`;
  */
 export const unusedCheck: Check = (s) => {
   const g = buildGraph(s);
-  const ids = new Map<string, string>();
-  for (const b of s.blocks) if (!ids.has(posKey(b.pos))) ids.set(posKey(b.pos), b.id);
-  /** an addon block or an unsupported (unmodelled) kinetic block on a face: it may take rotation from the node */
-  const opaqueAt = (p: Vec3) => FACES.some((d) => {
-    const id = ids.get(posKey([p[0] + d[0], p[1] + d[1], p[2] + d[2]]));
-    if (id === undefined) return false;
-    const def = blockDef(id);
-    return def ? def.kind === 'unsupported' : !isKnownNonKinetic(id);
-  });
-  /** a shaft face pointing out of the structure may drive something outside the schematic */
-  const exitsStructure = (i: number) => shaftFaces(g.nodes[i].block, g.nodes[i].def).some((f) => {
-    const p = g.nodes[i].block.pos;
-    const d = DIR_VEC[f];
-    return [p[0] + d[0], p[1] + d[1], p[2] + d[2]].some((v, k) => v < 0 || v >= s.size[k]);
-  });
+  const nb = neighbours(s);
 
   const n = g.nodes.length;
   const adj: Set<number>[] = g.nodes.map((_, i) => new Set(g.edges[i].map((e) => e.to).filter((t) => t !== i)));
   const transmission = g.nodes.map((x) => TRANSMISSION.has(x.def.kind) || GAUGES.has(x.block.id));
-  const anchor = g.nodes.map((x, i) => !transmission[i] || opaqueAt(x.block.pos) || exitsStructure(i));
+  const anchor = g.nodes.map((x, i) => !transmission[i] || nb.opaqueAt(x.block.pos) || nb.exitsStructure(x.block));
 
   // connected components (networks)
   const comp = new Array<number>(n).fill(-1);

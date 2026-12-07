@@ -207,30 +207,33 @@ export const fixtures: Fixture[] = [
   },
   {
     name: 'gearbox_straight',
-    // creative motor 64 → shaft → gearbox (straight through on x) → shaft → press
+    // creative motor 64 → shaft → gearbox (straight through on x) → shaft → press; on z = 1 so the gearbox's side
+    // faces and the press's far shaft face stay inside the structure (a face leaving it could drive something outside,
+    // and the swap is not offered)
     spec: {
-      size: [5, 1, 1],
-      blocks: [motor([0, 0, 0], 'east', 64), shaft([1, 0, 0], 'x'), gearbox([2, 0, 0], 'y'), shaft([3, 0, 0], 'x'), press([4, 0, 0])],
+      size: [6, 1, 3],
+      blocks: [motor([0, 0, 1], 'east', 64), shaft([1, 0, 1], 'x'), gearbox([2, 0, 1], 'y'), shaft([3, 0, 1], 'x'), press([4, 0, 1])],
     },
     expected: {
       networks: [{ status: 'ok', overstressed: false }],
-      machines: [{ pos: [4, 0, 0], id: 'create:mechanical_press', speed: 64 }],
-      suggestions: [{ category: 'cost', count: 1 }, { category: 'speed', count: 1 }],
+      machines: [{ pos: [4, 0, 1], id: 'create:mechanical_press', speed: 64 }],
+      suggestions: [{ category: 'cost', count: 1 }, { category: 'size', count: 1 }, { category: 'speed', count: 1 }],
     },
   },
   {
     name: 'gearbox_to_belt',
-    // creative motor 64 → shaft → gearbox (straight through on z) → shaft → 2-long belt: the swap would reverse the belt
+    // creative motor 64 → shaft → gearbox (straight through on z) → shaft → 2-long belt: the swap would reverse the belt.
+    // Padded so no shaft face (gearbox sides, belt pulleys) leaves the structure, else the swap is not even offered.
     spec: {
-      size: [2, 1, 5],
+      size: [4, 1, 6],
       blocks: [
-        motor([0, 0, 0], 'south', 64), shaft([0, 0, 1], 'z'), gearbox([0, 0, 2], 'y'), shaft([0, 0, 3], 'z'), ...beltX([0, 0, 4], 2),
+        motor([1, 0, 0], 'south', 64), shaft([1, 0, 1], 'z'), gearbox([1, 0, 2], 'y'), shaft([1, 0, 3], 'z'), ...beltX([1, 0, 4], 2),
       ],
     },
     expected: {
       networks: [{ status: 'ok', overstressed: false }],
       machines: [],
-      suggestions: [{ category: 'speed', count: 1 }],
+      suggestions: [{ category: 'size', count: 1 }, { category: 'speed', count: 1 }],
     },
   },
   {

@@ -100,5 +100,5 @@ test('unsafe rejected listed', async ({ page }) => {
   const summary = panel.getByText(/1 candidate changes? (were|was) rejected as unsafe/);
   await expect(summary).toBeVisible();
   await summary.click();
-  await expect(panel).toContainText('Replace gearbox at 0, 0, 2 with an andesite-encased shaft — reverses create:belt');
+  await expect(panel).toContainText('Replace gearbox at 1, 0, 2 with an andesite-encased shaft — reverses create:belt');
 });

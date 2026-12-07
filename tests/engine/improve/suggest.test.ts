@@ -54,7 +54,7 @@ describe('runSuggestions: fixtures', () => {
   it('gearbox_to_belt: the gearbox swap is rejected because it reverses the belt', async () => {
     const { rejections } = await collect(await load('gearbox_to_belt'));
     expect(rejections).toHaveLength(1);
-    expect(rejections[0].title).toMatch(/^Replace gearbox at 0, 0, 2/);
+    expect(rejections[0].title).toMatch(/^Replace gearbox at 1, 0, 2/);
     expect(rejections[0].reasons).toContain('reverses create:belt');
   });
 
