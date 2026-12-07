@@ -1,6 +1,10 @@
 <script lang="ts">
   import { app } from './state.svelte';
-  import { improve, toggle, download } from './improve.svelte';
+  import { improve, toggle, download, clearHighlight } from './improve.svelte';
+  import { alsoLines } from '../engine/improve/suggest';
+  import { onDestroy } from 'svelte';
+
+  onDestroy(clearHighlight);
   import { effectParts, fmtPos, shortId } from './format';
   import { posKey, type Vec3 } from '../engine/types';
   import type { Category } from '../engine/improve/types';
@@ -20,6 +24,8 @@
   const summary = $derived.by(() => {
     if (!combined || n === 0) return '';
     const parts = [`Selected: ${n} change${n === 1 ? '' : 's'}`, ...effectParts(combined.effect, isAssumed)];
+    // the same "Also faster: …" wording as the rows' warnings
+    if (combined.effect.alsoFaster.length) parts.push(...alsoLines({ ...combined.effect, alsoSlower: [] }));
     parts.push(combined.ok ? 'OK' : combined.reasons.join('; '));
     return parts.join(' · ');
   });

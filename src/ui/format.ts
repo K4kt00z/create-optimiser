@@ -31,26 +31,40 @@ interface EffectLike {
   size?: { before: [number, number, number]; after: [number, number, number] };
 }
 
+/** "press" → "presses", "mixer" → "mixers" */
+const plural = (w: string) => (/(s|sh|ch|x|z)$/.test(w) ? `${w}es` : `${w}s`);
+
 /**
- * The parts of an Improve effect line: up to `maxMachines` machine changes ("Press ≈9.9 → ≈19.8/min"), the network
- * whose stress changes most ("Network stress 12% → 49%"), block count changes and the size change. `assumed` says
- * whether a machine's rate rests on an assumed source value (marked like v1).
+ * The parts of an Improve effect line: up to `maxMachines` machine changes, identical ones grouped ("Press ≈9.9 →
+ * ≈19.8/min", "2 presses ≈19.7 → ≈38.7/min"), "N more machines", the network whose stress changes most ("Network
+ * stress 12% → 49%", left out when it rounds to the same percentage), block count changes and the size change.
+ * `assumed` says whether a machine's rate rests on an assumed source value (marked like v1).
  */
 export function effectParts(e: EffectLike, assumed: (pos: [number, number, number]) => boolean, maxMachines = 3): string[] {
   const out: string[] = [];
-  for (const m of e.machines.slice(0, maxMachines)) {
+  const groups = new Map<string, { id: string; change: string; count: number }>();
+  for (const m of e.machines) {
     const mark = assumed(m.pos) ? ' (assumed)' : '';
     const a = m.approximate ? '≈' : '';
-    if (m.opsBefore !== null && m.opsAfter !== null) {
-      out.push(`${machineName(m.id)} ${a}${fmtOps(m.opsBefore)} → ${a}${fmtOps(m.opsAfter)}/min${mark}`);
-    } else {
-      out.push(`${machineName(m.id)} ${fmtRpm(Math.abs(m.rpmBefore))} → ${fmtRpm(Math.abs(m.rpmAfter))} RPM${mark}`);
-    }
+    const change = m.opsBefore !== null && m.opsAfter !== null
+      ? `${a}${fmtOps(m.opsBefore)} → ${a}${fmtOps(m.opsAfter)}/min${mark}`
+      : `${fmtRpm(Math.abs(m.rpmBefore))} → ${fmtRpm(Math.abs(m.rpmAfter))} RPM${mark}`;
+    const k = `${m.id}|${change}`;
+    const g = groups.get(k);
+    if (g) g.count++;
+    else groups.set(k, { id: m.id, change, count: 1 });
   }
-  if (e.machines.length > maxMachines) out.push(`${e.machines.length - maxMachines} more machines`);
+  const list = [...groups.values()];
+  for (const g of list.slice(0, maxMachines)) {
+    const name = machineName(g.id);
+    out.push(g.count === 1 ? `${name} ${g.change}` : `${g.count} ${plural(name.toLowerCase())} ${g.change}`);
+  }
+  const rest = list.slice(maxMachines).reduce((n, g) => n + g.count, 0);
+  if (rest) out.push(`${rest} more machine${rest === 1 ? '' : 's'}`);
   if (e.networks.length) {
     const n = e.networks.reduce((a, b) => (Math.abs(b.fillAfter - b.fillBefore) > Math.abs(a.fillAfter - a.fillBefore) ? b : a));
-    out.push(`Network stress ${fmtFill(n.fillBefore)} → ${fmtFill(n.fillAfter)}${n.assumed ? ' (assumed)' : ''}`);
+    const before = fmtFill(n.fillBefore), after = fmtFill(n.fillAfter);
+    if (before !== after) out.push(`Network stress ${before} → ${after}${n.assumed ? ' (assumed)' : ''}`);
   }
   if (e.materials.length) out.push(e.materials.map((m) => `${signed(m.delta)} ${shortId(m.id)}`).join(', '));
   if (e.size) out.push(`Size ${e.size.before.join('×')} → ${e.size.after.join('×')}`);

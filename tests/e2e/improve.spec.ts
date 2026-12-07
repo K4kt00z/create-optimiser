@@ -23,7 +23,7 @@ async function openImprove(page: Page) {
   await page.getByRole('tab', { name: 'Improve' }).click();
   const panel = page.getByRole('tabpanel');
   // the run has finished once the progress line is gone and either rows or the empty copy are shown
-  await expect(panel.getByText(/Checking \d+ of \d+/)).toHaveCount(0, { timeout: 30_000 });
+  await expect(panel.getByRole('status')).toHaveCount(0, { timeout: 30_000 });
   return panel;
 }
 

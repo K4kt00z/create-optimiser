@@ -148,6 +148,12 @@ export function toggle(key: string): void {
   recombine();
 }
 
+/** Clears the 3D highlight (the Improve tab is closing). */
+export function clearHighlight(): void {
+  hovered = undefined;
+  pinned = undefined;
+}
+
 /** `<name>-improved.nbt` for the loaded file name. */
 export function improvedName(fileName: string | undefined): string {
   return `${(fileName ?? 'schematic').replace(/\.nbt$/i, '')}-improved.nbt`;
@@ -157,6 +163,7 @@ export function improvedName(fileName: string | undefined): string {
 export async function download(): Promise<void> {
   const c = combined;
   const bytes = app.bytes;
+  const name = improvedName(app.fileName);
   if (!c?.ok || !bytes) return;
   downloadError = undefined;
   let out: Uint8Array;
@@ -169,7 +176,7 @@ export async function download(): Promise<void> {
   const url = URL.createObjectURL(new Blob([out as BlobPart], { type: 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url;
-  a.download = improvedName(app.fileName);
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
