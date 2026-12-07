@@ -391,6 +391,8 @@ describe('performance', () => {
     expect(events[events.length - 1]).toEqual({ type: 'done' });
     expect(suggestions.some((x) => x.category === 'cost')).toBe(true);
     expect(suggestions.filter((x) => x.category === 'tidy')).toHaveLength(LINES);
+    // Budget 5 s (spec); about 2.6 s on the dev container, so roughly 2× margin. The vitest timeout is well above the
+    // budget so a slow CI run fails on this assertion (with the measured time), not on a timeout.
     expect(ms).toBeLessThan(5000);
-  }, 30_000);
+  }, 20_000);
 });
