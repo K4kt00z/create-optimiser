@@ -10,7 +10,7 @@
   import type { Category } from '../engine/improve/types';
 
   const CATEGORY: Record<Category, string> = { speed: 'Speed', fix: 'Fix', cost: 'Cost', tidy: 'Tidy', size: 'Size' };
-  const ASSUMPTION_LABEL = { water_wheel: 'flow', steam_engine: 'efficiency', windmill: 'RPM', hand_crank: '' } as const;
+  const ASSUMPTION_LABEL = { water_wheel: 'flow', steam_engine: 'efficiency', windmill: 'RPM', hand_crank: 'running, RPM' } as const;
 
   /** machines whose rate rests on an assumed source value, by posKey (v1's "assumed" marker) */
   const assumedAt = $derived(new Set((app.report?.machines ?? []).filter((m) => m.assumed).map((m) => posKey(m.pos))));
