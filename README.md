@@ -26,11 +26,11 @@ The Improve tab suggests changes that keep your build exactly where it is: it on
 - **Raise a creative motor's speed.** This is creative-only, since a survival build can't just turn a motor up.
 - **Lower a speed controller** so an overstressed network runs again.
 - **Swap brass-encased shafts and cogwheels for andesite-encased ones.**
-- **Replace a gearbox that only passes rotation straight through** with an andesite-encased shaft. This is only offered when nothing affected cares about rotation direction.
-- **Remove unused shafts and cogwheels.** They may be decorative, so check before ticking.
+- **Replace a gearbox that only passes rotation straight through** with an andesite-encased shaft. This is only offered when the gearbox is turning and nothing affected cares about rotation direction.
+- **Remove unused shafts, cogwheels, gearboxes, clutches and chain drives** that lead nowhere. Speedometers and stressometers are always kept. The parts may be decorative, so check before ticking.
 - **Trim empty layers** around the build. The placement point moves when you do this.
 
-Every suggestion is re-checked with the analyzer, and so is every combination you tick, so the summary shows the result of your whole selection. Changes that turn out unsafe are listed as rejected. When a network's capacity is assumed rather than stored in the file, speed raises stop at 90% of that capacity to leave a margin. A suggestion may show an "Also faster" warning: belts, fans and other speed-sensitive blocks attached to the network will run faster too, and the analyzer can't model all of them.
+Every suggestion is re-checked with the analyzer, and so is every combination you tick, so the summary shows the result of your whole selection. Changes that turn out unsafe are listed as rejected. When a network's capacity is assumed rather than stored in the file, speed raises stop at 90% of that capacity to leave a margin. A suggestion may show an "Also faster" warning: belts, fans and other speed-sensitive blocks attached to the network will run faster too, and so may blocks from other mods and whatever a shaft leaving the structure drives. The analyzer can't model all of them.
 
 The download is your original file with only the ticked changes applied. Values you edited in the Assumptions tab are used for the suggestions, but they are not stored in the file, so enter them again after re-loading it.
 

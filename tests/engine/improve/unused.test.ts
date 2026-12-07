@@ -80,4 +80,28 @@ describe('unusedCheck', () => {
     const { c } = check(line());
     expect(c).toEqual([]);
   });
+
+  it('gauges are kept: a brass-encased shaft spur to a speedometer gives no candidate (p4)', () => {
+    const sc: Schematic = { size: [3, 1, 4], blocks: [
+      { pos: [0, 0, 0], id: 'create:creative_motor', props: { facing: 'east' }, nbt: { ScrollValue: 16 } },
+      { pos: [1, 0, 0], id: 'create:gearbox', props: { axis: 'y' } },
+      { pos: [2, 0, 0], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+      { pos: [1, 0, 1], id: 'create:brass_encased_shaft', props: { axis: 'z' } },
+      { pos: [1, 0, 2], id: 'create:speedometer', props: { facing: 'up', axis_along_first: 'false' } },
+    ] };
+    expect(unusedCheck(sc, analyze(sc))).toEqual([]);
+  });
+
+  it('a stressometer at the end of a dangling spur keeps the whole spur', () => {
+    const { c } = check([...line(), ...spur().slice(0, 3), { pos: [1, 0, 4], id: 'create:stressometer', props: { facing: 'up', axis_along_first: 'false' } }]);
+    expect(c).toEqual([]);
+  });
+
+  it('only nodes beyond a gauge are pruned', () => {
+    // spur: shaft 1,0,1 → speedometer 1,0,2 → shafts 1,0,3 and 1,0,4 (dead past the gauge)
+    const gauge: B = { pos: [1, 0, 2], id: 'create:speedometer', props: { facing: 'up', axis_along_first: 'false' } };
+    const { c } = check([...line(), shaft([1, 0, 1], 'z'), gauge, shaft([1, 0, 3], 'z'), shaft([1, 0, 4], 'z')]);
+    expect(c).toHaveLength(1);
+    expect(c[0].blocks).toEqual([[1, 0, 3], [1, 0, 4]]);
+  });
 });

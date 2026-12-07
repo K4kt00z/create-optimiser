@@ -8,14 +8,15 @@ const TRANSMISSION = new Set<BlockKind>([
   'shaft', 'cog', 'large_cog', 'encased_cog', 'encased_large_cog', 'gearbox', 'chain_drive',
   'adjustable_chain_gearshift', 'clutch', 'gearshift',
 ]);
-const GAUGES = new Set(['create:speedometer', 'create:stressometer']);
 
 const cmp = (a: Vec3, b: Vec3) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 const fmt = (p: Vec3) => `${p[0]}, ${p[1]}, ${p[2]}`;
 
 /**
- * Transmission parts (shafts, cogs, gearboxes, …) that lead nowhere. Anchors are non-transmission kinetic nodes and
- * transmission nodes face-adjacent to an addon or unsupported block, or with a shaft face pointing out of the structure. Non-anchor transmission leaves are pruned repeatedly;
+ * Transmission parts (shafts, cogs, gearboxes, clutches, chain drives, …) that lead nowhere. Anchors are
+ * non-transmission kinetic nodes (gauges included: a speedometer or stressometer is never removed) and transmission
+ * nodes face-adjacent to an addon or unsupported block, or with a shaft face pointing out of the structure.
+ * Non-anchor transmission leaves are pruned repeatedly;
  * each connected group of pruned nodes is one candidate. A network with no anchor at all is one candidate whole.
  */
 export const unusedCheck: Check = (s) => {
@@ -24,7 +25,7 @@ export const unusedCheck: Check = (s) => {
 
   const n = g.nodes.length;
   const adj: Set<number>[] = g.nodes.map((_, i) => new Set(g.edges[i].map((e) => e.to).filter((t) => t !== i)));
-  const transmission = g.nodes.map((x) => TRANSMISSION.has(x.def.kind) || GAUGES.has(x.block.id));
+  const transmission = g.nodes.map((x) => TRANSMISSION.has(x.def.kind));
   const anchor = g.nodes.map((x, i) => !transmission[i] || nb.opaqueAt(x.block.pos) || nb.exitsStructure(x.block));
 
   // connected components (networks)
