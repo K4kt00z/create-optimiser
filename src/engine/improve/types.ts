@@ -22,7 +22,11 @@ export interface Effect {
   networks: { pos: Vec3; fillBefore: number; fillAfter: number; assumed: boolean }[];
   /** block count changes, sorted by id */
   materials: { id: string; delta: number }[];
-  /** unmodelled speed-sensitive blocks whose |rpm| increased; sorted desc by count, then id */
+  /**
+   * unmodelled speed-sensitive blocks whose |rpm| increased, plus unsupported/addon blocks next to such a block (each
+   * block once) and, as id `'outside the structure'`, the number of such blocks with a shaft face leaving the
+   * structure; sorted desc by count, then id
+   */
   alsoFaster: { id: string; count: number }[];
   /** unmodelled speed-sensitive blocks whose |rpm| decreased (to 0 or removed included); sorted like alsoFaster */
   alsoSlower: { id: string; count: number }[];

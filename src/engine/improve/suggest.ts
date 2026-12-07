@@ -7,7 +7,7 @@ import { pools, speedCheck, speedVerified } from './checks/speed';
 import { trimCheck } from './checks/trim';
 import { unusedCheck } from './checks/unused';
 import type { Candidate, Check, Edit, Effect, VerifyOptions } from './types';
-import { fill, verify } from './verify';
+import { fill, OUTSIDE, verify } from './verify';
 
 export interface Suggestion extends Candidate { effect: Effect; warnings: string[] }
 export interface Rejection { title: string; reasons: string[] }
@@ -41,8 +41,9 @@ const CHECKS: Check[] = [casingCheck, gearboxCheck, unusedCheck, speedCheck, tri
 const emptyEffect = (): Effect => ({ machines: [], networks: [], materials: [], alsoFaster: [], alsoSlower: [] });
 const isSpeed = (c: Candidate) => c.category === 'speed' || c.category === 'fix';
 
-/** `create:encased_fan` ×2 → "2 encased fans" */
+/** `create:encased_fan` ×2 → "2 encased fans"; the outside-the-structure entry → "something outside the structure" */
 const listOf = (xs: { id: string; count: number }[]) => xs.map(({ id, count }) => {
+  if (id === OUTSIDE) return `something ${OUTSIDE}`;
   const name = id.slice(id.indexOf(':') + 1).replace(/_/g, ' ');
   return `${count} ${name}${count > 1 ? 's' : ''}`;
 }).join(', ');

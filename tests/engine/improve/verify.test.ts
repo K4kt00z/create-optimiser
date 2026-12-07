@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { analyze } from '../../../src/engine/analyze';
-import { verify } from '../../../src/engine/improve/verify';
+import { OUTSIDE, verify } from '../../../src/engine/improve/verify';
 import type { Edit, VerifyOptions } from '../../../src/engine/improve/types';
 import { machineRate } from '../../../src/engine/machines/rates';
 import type { BlockInstance, Schematic, Vec3 } from '../../../src/engine/types';
@@ -161,14 +161,41 @@ describe('verify', () => {
 
   it('alsoFaster counts belts and fans', () => {
     // motor → gearbox (axis y): east → shaft → fan; north and south → belts (axis z)
+    // (on z 1..3, so no belt's shaft face leaves the structure)
     const blocks = [
-      motor([0, 0, 1], 'east', 16), gearbox([1, 0, 1], 'y'),
-      shaft([2, 0, 1], 'x'), { pos: [3, 0, 1] as Vec3, id: 'create:encased_fan', props: { facing: 'east' } },
-      belt([1, 0, 0], 'east'), belt([1, 0, 2], 'east'),
+      motor([0, 0, 2], 'east', 16), gearbox([1, 0, 2], 'y'),
+      shaft([2, 0, 2], 'x'), { pos: [3, 0, 2] as Vec3, id: 'create:encased_fan', props: { facing: 'east' } },
+      belt([1, 0, 1], 'east'), belt([1, 0, 3], 'east'),
     ];
-    const r = run(blocks, [scroll([0, 0, 1], 32)]);
+    const r = run(blocks, [scroll([0, 0, 2], 32)]);
     expect(r.ok).toBe(true);
     expect(r.effect.alsoFaster).toEqual([{ id: 'create:belt', count: 2 }, { id: 'create:encased_fan', count: 1 }]);
+  });
+
+  it('alsoFaster lists unsupported and addon blocks next to faster blocks, and shaft faces leaving the structure', () => {
+    // motor → gearbox (axis y) → press (its far shaft face leaves the 3-wide structure); north: sequenced gearshift;
+    // south: shaft → alternator (an addon block, no kinetics entry)
+    const blocks: B[] = [
+      motor([0, 0, 1], 'east', 16), gearbox([1, 0, 1], 'y'), press([2, 0, 1]),
+      shaft([1, 0, 2], 'z'), { pos: [1, 0, 3], id: 'createaddition:alternator', props: { facing: 'north' } },
+      { pos: [1, 0, 0], id: 'create:sequenced_gearshift', props: { horizontal_axis: 'z', vertical: 'false' } },
+    ];
+    const r = run(blocks, [scroll([0, 0, 1], 256)], undefined, [3, 1, 4]);
+    expect(r.ok).toBe(true);
+    expect(r.effect.alsoFaster).toEqual([
+      { id: 'create:sequenced_gearshift', count: 1 }, { id: 'createaddition:alternator', count: 1 }, { id: OUTSIDE, count: 1 },
+    ]);
+  });
+
+  it('alsoFaster counts an opaque block once when several faster blocks touch it', () => {
+    const s: B[] = [
+      motor([0, 0, 2], 'east', 16), gearbox([1, 0, 2], 'y'), shaft([1, 0, 1], 'z'), shaft([1, 0, 3], 'z'),
+      shaft([2, 0, 2], 'x'), { pos: [2, 0, 1], id: 'createaddition:alternator', props: { facing: 'north' } },
+    ];
+    // the alternator at 2,0,1 touches the shaft at 1,0,1 and the shaft at 2,0,2: counted once
+    const r = run(s, [scroll([0, 0, 2], 32)], undefined, [4, 1, 5]);
+    expect(r.ok).toBe(true);
+    expect(r.effect.alsoFaster).toEqual([{ id: 'createaddition:alternator', count: 1 }]);
   });
 
   it('a failing edit is a reason, not a crash', () => {

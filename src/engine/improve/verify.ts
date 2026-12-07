@@ -6,10 +6,14 @@ import {
   posKey, type AnalysisReport, type BlockInstance, type BlockReport, type MachineReport, type NetworkReport, type Schematic,
   type Vec3,
 } from '../types';
+import { FACES, isOpaque, neighboursWith } from './checks/neighbours';
 import { applyEdits } from './edits';
 import type { Edit, Effect, VerifyOptions, VerifyResult } from './types';
 
 const EPS = 1e-9;
+
+/** The `alsoFaster` id for faster blocks whose shaft face leaves the structure (something outside may run faster). */
+export const OUTSIDE = 'outside the structure';
 
 /** Blocks whose rotation direction may flip (Global Constraints, direction-insensitive allow-list). */
 export const DIRECTION_INSENSITIVE: ReadonlySet<string> = new Set([
@@ -183,6 +187,7 @@ export function verify(
   let overMax = false;
   const reversed = new Set<string>();
   const faster = new Map<string, number>();
+  const fasterNodes: BlockReport[] = []; // after blocks whose |rpm| increased
 
   for (const a of after.blocks) {
     const key = bKey(a.pos);
@@ -195,7 +200,10 @@ export function verify(
         const id = !DIRECTION_INSENSITIVE.has(a.id) ? a.id : !DIRECTION_INSENSITIVE.has(b.id) ? b.id : undefined;
         if (id) reversed.add(id);
       }
-      if (Math.abs(a.rpm) > Math.abs(b.rpm) + EPS && unmodelledSpeedSensitive(a.id, a.rpm)) faster.set(a.id, (faster.get(a.id) ?? 0) + 1);
+      if (Math.abs(a.rpm) > Math.abs(b.rpm) + EPS) {
+        if (unmodelledSpeedSensitive(a.id, a.rpm)) faster.set(a.id, (faster.get(a.id) ?? 0) + 1);
+        fasterNodes.push(a);
+      }
     }
 
     if (a.network === undefined || !afterNets.has(a.network)) continue;
@@ -210,6 +218,35 @@ export function verify(
       g.oldNets.add(bn);
       if (g.firstOld === undefined || key < g.firstOld) { g.firstOld = key; g.firstOldPos = toBefore(a.pos); }
     }
+  }
+
+  // Unsupported / addon blocks have no rpm: list those next to a faster block (each once), and shaft faces leaving the
+  // structure from a faster block (something outside may be driven).
+  if (fasterNodes.length) {
+    // Look positions up in the (cached) before index; only addressed positions need the after list, found by a scan.
+    const beforeIdx = schematicIndex(before);
+    const changed = new Map<string, BlockInstance | undefined>(); // before key → after block at an addressed position
+    const afterAt = (p: Vec3): BlockInstance | undefined => {
+      const k = bKey(p);
+      if (!addressed.has(k)) return beforeIdx.get(k);
+      if (!changed.has(k)) changed.set(k, afterSchematic.blocks.find((b) => b.pos[0] === p[0] && b.pos[1] === p[1] && b.pos[2] === p[2]));
+      return changed.get(k);
+    };
+    const nb = neighboursWith(afterSchematic.size, afterAt);
+    const seen = new Set<string>(); // before keys of opaque blocks already counted
+    let outside = 0;
+    for (const a of fasterNodes) {
+      for (const d of FACES) {
+        const q: Vec3 = [a.pos[0] + d[0], a.pos[1] + d[1], a.pos[2] + d[2]];
+        const o = afterAt(q);
+        if (!o || !isOpaque(o.id) || seen.has(bKey(q))) continue;
+        seen.add(bKey(q));
+        faster.set(o.id, (faster.get(o.id) ?? 0) + 1);
+      }
+      const block = afterAt(a.pos);
+      if (block && nb.exitsStructure({ ...block, pos: a.pos })) outside++;
+    }
+    if (outside) faster.set(OUTSIDE, outside);
   }
 
   // Rule: overstress. A network is newly overstressed if any of its blocks was in a network that was not, or none of

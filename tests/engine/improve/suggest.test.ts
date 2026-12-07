@@ -82,7 +82,10 @@ describe('runSuggestions: fixtures', () => {
     const e = suggestions[0].effect;
     expect(e.machines).toHaveLength(2);
     for (const m of e.machines) expect(m.opsAfter!).toBeGreaterThan(m.opsBefore!);
-    expect(suggestions[0].warnings).toEqual([]);
+    // the cog and the last press have shaft faces leaving the structure: whatever they drive outside runs faster too
+    expect(suggestions[0].warnings).toEqual([
+      'Also faster: something outside the structure — items may arrive faster than the next machine handles.',
+    ]);
   });
 
   it('drops a speed raise that changes no machine and nothing unmodelled', async () => {
@@ -122,6 +125,35 @@ describe('alsoLines', () => {
       'Also slower: 3 mechanical saws.',
     ]);
     expect(alsoLines({ machines: [], networks: [], materials: [], alsoFaster: [], alsoSlower: [] })).toEqual([]);
+  });
+
+  it('names unsupported/addon blocks and something outside the structure', () => {
+    expect(alsoLines({
+      machines: [], networks: [], materials: [], alsoSlower: [],
+      alsoFaster: [
+        { id: 'create:sequenced_gearshift', count: 1 }, { id: 'createaddition:alternator', count: 1 },
+        { id: 'outside the structure', count: 2 },
+      ],
+    })).toEqual([
+      'Also faster: 1 sequenced gearshift, 1 alternator, something outside the structure — items may arrive faster than the next machine handles.',
+    ]);
+  });
+
+  it('a motor raise next to a sequenced gearshift and an addon block warns about them (p3)', async () => {
+    const B = (pos: Vec3, id: string, props: Record<string, string>, nbt?: Record<string, unknown>): BlockInstance =>
+      ({ pos, id, props, ...(nbt ? { nbt } : {}) });
+    const s: Schematic = { size: [3, 1, 4], blocks: [
+      B([0, 0, 1], 'create:creative_motor', { facing: 'east' }, { ScrollValue: 16 }),
+      B([1, 0, 1], 'create:gearbox', { axis: 'y' }),
+      B([2, 0, 1], 'create:mechanical_press', { horizontal_facing: 'east' }),
+      B([1, 0, 2], 'create:shaft', { axis: 'z' }), B([1, 0, 3], 'createaddition:alternator', { facing: 'north' }),
+      B([1, 0, 0], 'create:sequenced_gearshift', { horizontal_axis: 'z', vertical: 'false' }),
+    ] };
+    const { suggestions } = await collect(s);
+    const sp = suggestions.find((x) => x.category === 'speed')!;
+    expect(sp.warnings).toContain(
+      'Also faster: 1 sequenced gearshift, 1 alternator, something outside the structure — items may arrive faster than the next machine handles.',
+    );
   });
 });
 
