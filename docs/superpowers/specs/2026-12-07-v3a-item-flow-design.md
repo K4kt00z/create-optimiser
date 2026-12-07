@@ -18,11 +18,17 @@ analyses; it changes nothing in the file.
 - v3 is split into three steps in this order: **(a) item flow analysis**, (b) adding machines
   at the bottleneck, (c) compacting builds. This document covers (a) only.
 - **Capacity model, not item tracking.** v3a computes the maximum items per minute each
-  path can carry, regardless of what the items are. Where the file says which item is
-  involved (filter items, items held on depots/belts/in basins/in arm hands), the matching
-  recipe's processing time is used if known; otherwise v1's standard recipe times, labelled
-  "assumed". Following actual items/recipes end to end (with byproducts and sorting) is a
-  later extension.
+  path can carry, regardless of what the items are. Following actual items/recipes end to
+  end (with byproducts and sorting) is a later extension.
+- **No recipe table in v3a (user, after builder check).** Processing uses v1's standard
+  recipe times and assumes 1 item in → 1 item out per operation, both labelled "assumed".
+  "From the file" applies only to stored settings: filters, tunnel and arm modes, funnel
+  amounts, speeds. Recipes (real times and output counts) are a later step.
+- **Unknown stack size: assume full stacks, report "at most" (user, after builder check).**
+  Funnels, arms, belts and chutes move full stacks (64) unless the file says otherwise
+  (brass funnel amount, filter item); every line's headline is phrased "at most N
+  items/min". A transfer block is named as a limit only if it limits even with full
+  stacks.
 - **Scope of blocks** (below), with **mechanical arms included**.
 
 ## Goals
@@ -66,7 +72,7 @@ analyses; it changes nothing in the file.
 | Encased fans (as chute drivers) | modifier | speed from RPM |
 | Mechanical arms | transfer | cycle time from RPM (`ArmBlockEntity`: progress += min(256,|rpm|)/1024 per tick, per move), interaction points from NBT (`InteractionPoints`, positions relative to the arm), point modes take/deposit |
 | Basins (+ mixer / press compacting, blaze burner heat) | processing | v1 mixer/press rates |
-| Press over belt/depot, millstone, crushing wheels, saw | processing | v1 rates (recipe time from the file's item if known, else assumed) |
+| Press over belt/depot, millstone, crushing wheels, saw | processing | v1 rates (standard recipe times, assumed) |
 | Chests, barrels, item vaults | endpoints | unlimited supply when an entry, unlimited storage when an exit |
 
 Not followed (shown as "not followed" where a line reaches them): everything in Non-goals,
@@ -83,14 +89,30 @@ the data/engine cites the Java file it came from.
   direction, chute direction, tunnel faces, and arm interaction points.
 - **Entries**: chests/vaults/barrels with an outgoing funnel or arm; belts/chutes/funnels
   that open to the outside of the structure. Treated as unlimited supply.
+- **Lines fed only by blocks v3a doesn't follow (builder's call)** — drills, harvesters,
+  deployers, vanilla hoppers/droppers, ejectors landing on a belt, hand-fed belt starts:
+  no unlimited supply; the line shows "at most N/min if fed fully" and is marked partial at
+  its start ("fed by <block> at x,y,z, not followed"). Vanilla hoppers and droppers are not
+  followed in v3a.
 - **Exits**: storage blocks receiving items; paths that leave the structure.
-- **Lines**: weakly connected components of the item graph (merges and splits stay in one
-  line).
-- **Throughput**: max flow from entries to exits with node capacities (items/min);
-  processing nodes have capacity = v1 rate (ops/min × items per op, 1 unless the file says
-  otherwise). The limiting block is the one on the min cut with the lowest capacity (ties:
-  first by position). Splits follow brass tunnel modes where known, else even split
-  (assumed).
+- **Storage in the middle (builder's call):** a chest/barrel/vault that both receives and is
+  emptied splits the path into two lines; the later line is limited by what the earlier
+  one delivers into it ("fed from chest at x,y,z, which receives at most N/min from
+  Line 1"), so storage never hides the real bottleneck.
+- **Lines**: weakly connected components of the item graph after storage splits (merges and
+  splits stay in one line).
+- **Throughput**: maximum items/min from entries to exits with node capacities;
+  processing nodes have capacity = v1 rate × 1 item per op (assumed). Items count the same
+  in and out (assumed), so a line's number is in items entering the line.
+- **Splits follow Create's rules (builder's call):** where the game divides items in fixed
+  shares (andesite tunnels: even split; brass tunnel "split"/"round robin"/"synchronize"
+  modes; arm "round robin"/"forced round robin"), each branch gets its share and the line is
+  limited by the slowest share; where the game sends items wherever there's room (brass
+  tunnel "prefer nearest", arm "prefer first", a funnel pulling off a belt's side), surplus
+  overflows. Modes come from NBT; missing → Create's default mode (labelled assumed).
+- **Limiting group (builder's call):** the bottleneck is the set of blocks on the tightest
+  cut, reported as a group with combined capacity ("limited by 2 presses at …, together at
+  most 77/min"). "Other limits" lists the next-tightest cuts (up to 3).
 - **Not followed**: a node whose outgoing edge points into an unsupported block gets an
   edge to a "not followed" sink with unknown capacity; the line's result is labelled
   "partial — continues into <block> at x,y,z".
@@ -102,7 +124,7 @@ New **Item flow** tab (after Machines):
 ```
 Item flow
 Line 1   chest 0,1,0 → belt → press 4,1,2 → belt → funnel → vault 9,1,2
-         Max ≈38.7 items/min — limited by press at 4, 1, 2 (assumed 1 item per press)
+         At most ≈38.7 items/min — limited by press at 4, 1, 2 (assumed 1 item per press)
          Other limits: belt 240/min · funnel 60/min (default funnel speed)
 Line 2   (partial) … continues into a weighted ejector at 3, 2, 5 (not followed)
 ```
@@ -121,7 +143,7 @@ Line 2   (partial) … continues into a weighted ejector at 3, 2, 5 (not followe
 
 ## Approaches considered
 
-1. **Capacity graph with max-flow (chosen).** Deterministic, explainable ("limited by …"),
+1. **Capacity graph with max-flow plus fixed-share splits (chosen).** Deterministic, explainable ("limited by …"),
    fast, and directly reusable by v3b to find where an extra machine helps.
 2. **Tick-by-tick simulation of items** — closest to the game, but slow on large builds,
    needs far more of Create's behaviour to be exact, and its results are harder to explain.
