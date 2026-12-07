@@ -60,7 +60,8 @@ function sameListType<T extends unknown[]>(arr: T, like: unknown): T {
 
 /**
  * Applies `edits` in order to a deep clone of `raw.root`; every other tag is left as it was. Throws
- * `edit target missing at x,y,z` when no block entry sits at an edit's position and
+ * `edit target missing at x,y,z` when no block entry (air, structure void and malformed entries do not count) sits
+ * at an edit's position and
  * `use remove-block to remove a block` for a set-block to air. A trim drops air / structure-void entries that fall
  * outside the new size, and throws `trim would drop block at x,y,z` for any other block there and
  * `trim would move entity outside the structure` for an entity whose block position leaves the bounds.
@@ -77,14 +78,17 @@ export function applyRawEdits(raw: RawSchematic, edits: Edit[]): RawSchematic {
     return isObj(entry) ? String(entry.Name) : '';
   };
 
-  let index: Map<string, number> | null = null; // posKey → index into blocks; rebuilt after remove/trim
+  // posKey → index into blocks; rebuilt after remove/trim. Like the parser, entries with a bad pos, a state outside the
+  // palette or an air / structure-void state are not blocks, so an edit never lands on them.
+  let index: Map<string, number> | null = null;
   const find = (p: Vec3): number => {
     if (!index) {
       index = new Map();
       for (let i = 0; i < blocks.length; i++) {
         const b = blocks[i];
-        const q = isObj(b) ? nums(b.pos) : null;
-        if (!q) continue;
+        if (!isObj(b)) continue;
+        const q = nums(b.pos);
+        if (!q || palette[Number(b.state)] === undefined || IGNORED.has(nameOf(b))) continue;
         const k = posKey(q as Vec3);
         if (!index.has(k)) index.set(k, i);
       }

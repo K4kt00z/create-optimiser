@@ -170,11 +170,41 @@ describe('rawfile', () => {
   it('finds targets after earlier removals shifted the list', async () => {
     const bytes = await buildStructureNbt(spec);
     const edits: Edit[] = [
-      { kind: 'remove-block', pos: [0, 0, 0] },
       { kind: 'remove-block', pos: [1, 0, 1] },
+      { kind: 'remove-block', pos: [3, 1, 2] },
       { kind: 'set-nbt-int', pos: [2, 1, 1], tag: 'Foo', value: 8 },
     ];
     const viaRaw = await parseSchematic(await writeRaw(applyRawEdits(await readRaw(bytes), edits)));
-    expect(sorted(viaRaw)).toEqual(sorted(applyEdits(await parseSchematic(bytes), edits.slice(1))));
+    expect(sorted(viaRaw)).toEqual(sorted(applyEdits(await parseSchematic(bytes), edits)));
+  });
+
+  it('an air entry is not an edit target (as in the model)', async () => {
+    const raw = await readRaw(await buildStructureNbt(spec));
+    expect(() => applyRawEdits(raw, [{ kind: 'remove-block', pos: [0, 0, 0] }])).toThrow('edit target missing at 0,0,0');
+  });
+
+  it('an air entry before a real block at the same position is skipped (as the parser does)', async () => {
+    const dup: StructureSpec = { size: [2, 1, 1], blocks: [
+      { pos: [0, 0, 0], id: 'minecraft:air' },
+      { pos: [0, 0, 0], id: 'create:brass_encased_shaft', props: { axis: 'x' } },
+      { pos: [1, 0, 0], id: 'minecraft:stone' },
+    ] };
+    const raw = await readRaw(await buildStructureNbt(dup));
+    const edits: Edit[] = [{ kind: 'set-block', pos: [0, 0, 0], id: 'create:andesite_encased_shaft', props: { axis: 'x' }, keepNbt: true }];
+    const re = await parseSchematic(await writeRaw(applyRawEdits(raw, edits)));
+    expect(re.blocks.map((b) => [posKey(b.pos), b.id])).toEqual([['0,0,0', 'create:andesite_encased_shaft'], ['1,0,0', 'minecraft:stone']]);
+    const gone = await parseSchematic(await writeRaw(applyRawEdits(raw, [{ kind: 'remove-block', pos: [0, 0, 0] }])));
+    expect(gone.blocks.map((b) => b.id)).toEqual(['minecraft:stone']);
+  });
+
+  it('an entry whose state is outside the palette is skipped (as the parser does)', async () => {
+    const dup: StructureSpec = { size: [1, 1, 1], blocks: [{ pos: [0, 0, 0], id: 'create:brass_encased_shaft', props: { axis: 'x' } }] };
+    const raw = await readRaw(await buildStructureNbt(dup));
+    const root = raw.root as Obj;
+    (root.blocks as Obj[]).unshift({ pos: (root.blocks as Obj[])[0].pos, state: new Int32(99) });
+    const out = applyRawEdits(raw, [{ kind: 'set-nbt-int', pos: [0, 0, 0], tag: 'X', value: 3 }]);
+    const blocks = (out.root as Obj).blocks as Obj[];
+    expect(blocks[0].nbt).toBeUndefined();
+    expect((blocks[1].nbt as Obj).X).toEqual(new Int32(3));
   });
 });
