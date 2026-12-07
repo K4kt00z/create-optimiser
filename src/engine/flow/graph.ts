@@ -1,0 +1,847 @@
+import logisticsJson from '../../data/logistics.json';
+import { blockDef, isKnownNonKinetic } from '../data';
+import { beltWorldOffset, readBlockPos } from '../kinetics/graph';
+import { DIR_VEC, axisOf, clockwise, isPositive, opposite, type Axis, type Direction } from '../kinetics/faces';
+import {
+  posKey, type AnalysisReport, type BlockInstance, type BlockReport, type MachineReport, type NetworkReport, type Schematic, type Vec3,
+  type Warning,
+} from '../types';
+import { addArmEdges } from './arms';
+import { addChuteEdges } from './chutes';
+import { beltCapacity, brassTunnelCapacity, funnelCapacity, machineCapacity } from './rates';
+import type { CapSource, FlowGraph, FlowKind, FlowNode } from './types';
+
+/*
+ * Item-flow graph (v3a Task 2): belts, depots, funnels, tunnels, processing machines, basins and storage.
+ * Chutes and mechanical arms are added by `addChuteEdges` / `addArmEdges` (chutes.ts / arms.ts) through FlowBuildCtx.
+ * Java references are relative to com/simibubi/create/ in Create 6.0.10.
+ */
+
+const BELT = 'create:belt';
+const PRESS = 'create:mechanical_press';
+const MIXER = 'create:mechanical_mixer';
+const MILLSTONE = 'create:millstone';
+const SAW = 'create:mechanical_saw';
+const CRUSHING_WHEEL = 'create:crushing_wheel';
+const ANDESITE_TUNNEL = 'create:andesite_tunnel';
+const BRASS_TUNNEL = 'create:brass_tunnel';
+const BELT_FUNNELS = new Set(['create:andesite_belt_funnel', 'create:brass_belt_funnel']);
+const BRASS_FUNNELS = new Set(['create:brass_funnel', 'create:brass_belt_funnel']);
+/** Blocks with a BeltProcessingBehaviour that v3a does not follow (they sit 2 above a belt like a press). */
+const BELT_PROCESSORS_NOT_FOLLOWED = new Set(['create:deployer', 'create:spout']);
+
+const LOGISTICS = new Map((logisticsJson as { id: string; kind: FlowKind }[]).map((e) => [e.id, e.kind]));
+
+/** Brass tunnel SelectionMode (BrassTunnelBlockEntity.java:754-761), by ScrollValue index. */
+const TUNNEL_MODES = ['SPLIT', 'FORCED_SPLIT', 'ROUND_ROBIN', 'FORCED_ROUND_ROBIN', 'PREFER_NEAREST', 'RANDOMIZE', 'SYNCHRONIZE'] as const;
+const OVERFLOW_TUNNEL_MODES = new Set(['PREFER_NEAREST', 'RANDOMIZE']);
+
+const HORIZONTALS: readonly Direction[] = ['north', 'south', 'west', 'east'];
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const rel = (p: Vec3, d: Direction, n = 1): Vec3 => [p[0] + DIR_VEC[d][0] * n, p[1] + DIR_VEC[d][1] * n, p[2] + DIR_VEC[d][2] * n];
+const isDir = (s: string | undefined): s is Direction => s !== undefined && s in DIR_VEC;
+const isHorizontal = (d: Direction) => d !== 'up' && d !== 'down';
+
+/** Belt segment facts the edge rules need (per position). */
+interface BeltInfo { node: number; complete: boolean; movement: Direction; moving: boolean; carries: boolean; horizontal: boolean }
+
+/** Graph-builder state, shared with chutes.ts / arms.ts. */
+export interface FlowBuildCtx {
+  s: Schematic;
+  report: AnalysisReport;
+  byPos: Map<string, BlockInstance>;
+  nodes: FlowNode[];
+  out: number[][];
+  in: number[][];
+  /** every registered block position → node id */
+  nodeAt: Map<string, number>;
+  /** node that items leaving `node` come from (a depot with a press above → the press); see `outputOf` */
+  outHead: Map<number, number>;
+  /** belt segments of complete and incomplete belt groups */
+  belts: Map<string, BeltInfo>;
+  /** v1 rpm per block position (signed, Create's getSpeed convention) */
+  rpm: Map<string, number>;
+  feeds: FlowGraph['feeds'];
+  continues: FlowGraph['continues'];
+  warnings: Warning[];
+  /** v1 report rows by position / network id */
+  blockReports: Map<string, BlockReport>;
+  machineReports: Map<string, MachineReport>;
+  networks: Map<number, NetworkReport>;
+  /** crusher machine node → controller position (the gap between the wheels) and facing when the pair is valid */
+  crusherAt: Map<number, { pos: Vec3; facing?: Direction }>;
+  /** private: edge dedupe, outside-node lookup */
+  edgeKeys: Set<string>;
+  outsideNodes: Map<string, number>;
+}
+
+export function addNode(ctx: FlowBuildCtx, n: Omit<FlowNode, 'id'>, register = true): number {
+  const id = ctx.nodes.length;
+  ctx.nodes.push({ id, ...n });
+  ctx.out.push([]);
+  ctx.in.push([]);
+  if (register) for (const b of n.blocks) ctx.nodeAt.set(posKey(b), id);
+  return id;
+}
+
+export function addEdge(ctx: FlowBuildCtx, from: number, to: number): void {
+  if (from === to) return;
+  const k = `${from}>${to}`;
+  if (ctx.edgeKeys.has(k)) return;
+  ctx.edgeKeys.add(k);
+  ctx.out[from].push(to);
+  ctx.in[to].push(from);
+}
+
+export const inBounds = (ctx: FlowBuildCtx, p: Vec3): boolean =>
+  p[0] >= 0 && p[1] >= 0 && p[2] >= 0 && p[0] < ctx.s.size[0] && p[1] < ctx.s.size[1] && p[2] < ctx.s.size[2];
+
+/** Node items leave from (processing above a depot). */
+export const outputOf = (ctx: FlowBuildCtx, node: number): number => ctx.outHead.get(node) ?? node;
+
+/**
+ * Flow role of a block id: a logistics.json kind, 'machine_block' for processing machines, 'not_followed' for
+ * not-followed logistics blocks AND unknown/addon ids (no blockDef and not isKnownNonKinetic), else 'other'.
+ */
+export function classify(id: string): FlowKind | 'machine_block' | 'other' {
+  const k = LOGISTICS.get(id);
+  if (k) return k;
+  if (id === PRESS || id === MIXER || id === MILLSTONE || id === SAW || id === CRUSHING_WHEEL) return 'machine_block';
+  if (!blockDef(id) && !isKnownNonKinetic(id)) return 'not_followed';
+  return 'other';
+}
+
+type Target =
+  | { t: 'node'; node: number }
+  | { t: 'not_followed'; id: string }
+  | { t: 'outside' }
+  | { t: 'empty' }
+  | { t: 'other'; id: string };
+
+/** What sits at `p` as far as item flow is concerned. */
+export function targetAt(ctx: FlowBuildCtx, p: Vec3): Target {
+  if (!inBounds(ctx, p)) return { t: 'outside' };
+  const k = posKey(p);
+  const node = ctx.nodeAt.get(k);
+  const b = ctx.byPos.get(k);
+  if (node !== undefined) {
+    if (ctx.nodes[node].kind === 'not_followed') return { t: 'not_followed', id: b?.id ?? ctx.nodes[node].blockId };
+    return { t: 'node', node };
+  }
+  if (!b) return { t: 'empty' };
+  return classify(b.id) === 'not_followed' ? { t: 'not_followed', id: b.id } : { t: 'other', id: b.id };
+}
+
+/** `outside` node at `p` (one per position and role): an open end of the structure, or items dropped into the world. */
+export function outsideNode(ctx: FlowBuildCtx, p: Vec3, role: 'entry' | 'exit', reason: string): number {
+  const k = `${role}:${posKey(p)}`;
+  let n = ctx.outsideNodes.get(k);
+  if (n === undefined) {
+    n = addNode(ctx, { kind: 'outside', blockId: 'outside', blocks: [p], capacity: Infinity, source: 'file', split: 'overflow', reason }, false);
+    ctx.outsideNodes.set(k, n);
+  }
+  return n;
+}
+
+const LEAVES = 'leaves the structure';
+const EJECTED = 'ejected into the world';
+const ENTERS = 'enters from outside the structure';
+
+/**
+ * DirectBeltInputBehaviour.canInsertFromSide(side) of the block at `p` (`side` = direction the item travels).
+ * Sources: belt BeltBlockEntity.java:450-457 (canInsertFrom); depot DepotBehaviour.java:248 (default: any side);
+ * funnel FunnelBlockEntity.java:288-297 (FunnelBlock, not extracting, facing up); basin BasinBlockEntity.java:149 and
+ * millstone MillstoneBlockEntity.java:66 (any side); saw SawBlockEntity.java:114 + canProcess :461-463 (facing up only,
+ * otherwise it never outputs); crusher CrushingWheelControllerBlockEntity.java:89-95 (facing down or facing == side).
+ * Chutes are accepted here; chutes.ts (Task 3) owns their rules.
+ */
+function acceptsDirect(ctx: FlowBuildCtx, node: number, p: Vec3, side: Direction): boolean {
+  const n = ctx.nodes[node];
+  const b = ctx.byPos.get(posKey(p));
+  switch (n.kind) {
+    case 'belt': {
+      const bi = ctx.belts.get(posKey(p));
+      return !!bi && bi.complete && bi.moving && bi.carries && bi.movement !== opposite(side);
+    }
+    case 'depot': case 'basin': case 'chute': return true;
+    case 'funnel': return !!b && !BELT_FUNNELS.has(b.id) && b.props.extracting !== 'true' && b.props.facing === 'up';
+    case 'machine': {
+      if (!b) return false;
+      if (b.id === MILLSTONE) return true;
+      if (b.id === SAW) return b.props.facing === 'up';
+      const c = ctx.crusherAt.get(node);
+      return !!c && posKey(c.pos) === posKey(p) && (c.facing === 'down' || c.facing === side);
+    }
+    default: return false;
+  }
+}
+
+/**
+ * Item entities landing in `p`: BeltBlock.updateEntityAfterFallOn/entityInside (BeltBlock.java:166-184, only belts that
+ * canTransportObjects :242), DepotBlock.java:92, BasinBlock.java:133, MillstoneBlock.java:87,
+ * CrushingWheelControllerBlock.java:71/113 (the gap between the wheels), FunnelBlock.entityInside (an open funnel facing
+ * up collects what falls in). Chutes: chutes.ts.
+ */
+function acceptsEntity(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {
+  const n = ctx.nodes[node];
+  const b = ctx.byPos.get(posKey(p));
+  switch (n.kind) {
+    case 'belt': return !!ctx.belts.get(posKey(p))?.carries;
+    case 'depot': case 'basin': case 'chute': return true;
+    case 'funnel': return !!b && !BELT_FUNNELS.has(b.id) && b.props.extracting !== 'true' && b.props.facing === 'up';
+    case 'machine': {
+      if (b?.id === MILLSTONE) return true;
+      const c = ctx.crusherAt.get(node);
+      return !!c && posKey(c.pos) === posKey(p);
+    }
+    default: return false;
+  }
+}
+
+/** Inventories a funnel or a basin output can insert into (item handler capability). */
+const insertable = (n: FlowNode, b: BlockInstance | undefined) =>
+  n.kind === 'storage' || n.kind === 'depot' || n.kind === 'basin' || n.kind === 'chute' || n.kind === 'belt' ||
+  (n.kind === 'machine' && b?.id === MILLSTONE);
+/** Inventories a funnel can extract from. */
+const extractable = (n: FlowNode, b: BlockInstance | undefined) =>
+  n.kind === 'storage' || n.kind === 'depot' || n.kind === 'basin' || n.kind === 'chute' ||
+  (n.kind === 'machine' && b?.id === MILLSTONE);
+
+/**
+ * `from` hands items to the block at `p` through DirectBeltInputBehaviour (`side` = travel direction). When nothing
+ * there takes direct input and `eject` is set, the items are ejected into `p` and fall (BeltInventory.java:318-341
+ * resolveEnding: INSERT, else BLOCKED on a solid face, else EJECT). Known non-logistics blocks count as solid (blocked):
+ * the choice that cannot overstate throughput.
+ */
+export function insertInto(ctx: FlowBuildCtx, from: number, p: Vec3, side: Direction, eject: boolean): void {
+  const t = targetAt(ctx, p);
+  switch (t.t) {
+    case 'node':
+      if (acceptsDirect(ctx, t.node, p, side)) addEdge(ctx, from, t.node);
+      return;
+    case 'not_followed': ctx.continues.push({ node: from, pos: p, id: t.id }); return;
+    case 'outside': addEdge(ctx, from, outsideNode(ctx, p, 'exit', LEAVES)); return;
+    case 'empty': if (eject) dropInto(ctx, from, p, true); return;
+    case 'other': return;
+  }
+}
+
+/**
+ * An item entity released in `p` falls straight down until it lands. Landing on a block that takes entities → edge;
+ * on a not-followed block → `continues`; below the structure → outside. Landing on anything else: `world` (belt/saw/
+ * crusher ejection, which never waits) → an outside node "ejected into the world"; otherwise (funnel extraction, which
+ * stops while its last item is still in front of it, FunnelBlockEntity.java:130-137/148-155) → no edge.
+ */
+export function dropInto(ctx: FlowBuildCtx, from: number, p: Vec3, world: boolean): void {
+  for (let q: Vec3 = p; ; q = rel(q, 'down')) {
+    const t = targetAt(ctx, q);
+    if (t.t === 'empty') continue;
+    if (t.t === 'outside') { addEdge(ctx, from, outsideNode(ctx, q, 'exit', LEAVES)); return; }
+    if (t.t === 'not_followed') { ctx.continues.push({ node: from, pos: q, id: t.id }); return; }
+    if (t.t === 'node' && acceptsEntity(ctx, t.node, q)) { addEdge(ctx, from, t.node); return; }
+    if (world) addEdge(ctx, from, outsideNode(ctx, q, 'exit', EJECTED));
+    return;
+  }
+}
+
+/** `from` inserts into the inventory at `p` (funnel into its attached block, basin output). */
+export function insertIntoInventory(ctx: FlowBuildCtx, from: number, p: Vec3): void {
+  const t = targetAt(ctx, p);
+  if (t.t === 'node' && insertable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) addEdge(ctx, from, t.node);
+  else if (t.t === 'not_followed') ctx.continues.push({ node: from, pos: p, id: t.id });
+  else if (t.t === 'outside') addEdge(ctx, from, outsideNode(ctx, p, 'exit', LEAVES));
+}
+
+/** `to` extracts from the inventory at `p`. */
+export function extractFrom(ctx: FlowBuildCtx, p: Vec3, to: number): void {
+  const t = targetAt(ctx, p);
+  if (t.t === 'node' && extractable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) addEdge(ctx, outputOf(ctx, t.node), to);
+  else if (t.t === 'not_followed') ctx.feeds.push({ node: to, pos: p, id: t.id });
+  else if (t.t === 'outside') addEdge(ctx, outsideNode(ctx, p, 'entry', ENTERS), to);
+}
+
+/** BeltBlockEntity.getMovementFacing (BeltBlockEntity.java:383-386): NEGATIVE iff (speed < 0) XOR (axis == X). */
+function beltMovementFacing(facing: Direction, rpm: number): Direction {
+  const a = axisOf(facing);
+  const negative = (rpm < 0) !== (a === 'x');
+  return a === 'x' ? (negative ? 'west' : 'east') : negative ? 'north' : 'south';
+}
+
+/** BeltBlockEntity.getDirectionAwareBeltMovementSpeed (BeltBlockEntity.java:318-323): > 0 → items toward higher Index. */
+function directionAwareSpeed(facing: Direction, rpm: number): number {
+  let offset = isPositive(facing) ? 1 : -1;
+  if (axisOf(facing) === 'x') offset *= -1;
+  return (rpm / 480) * offset;
+}
+
+interface BeltGroup { members: BlockInstance[]; complete: boolean; first: Vec3; why?: string }
+
+/**
+ * Belt groups exactly as v1 `buildGraph` forms them (kinetics/graph.ts): segments grouped by their absolute Controller,
+ * complete when the controller maps (via beltWorldOffset) onto a belt in the schematic whose own Controller agrees and
+ * Length equals the member count.
+ */
+function beltGroups(ctx: FlowBuildCtx): BeltGroup[] {
+  const belts = ctx.s.blocks.filter((b) => b.id === BELT);
+  const { offset } = beltWorldOffset(belts);
+  const groups = new Map<string, { controller?: Vec3; members: BlockInstance[] }>();
+  for (const b of belts) {
+    const c = readBlockPos(b.nbt?.Controller);
+    const key = c ? posKey(c) : 'missing';
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { controller: c, members: [] }));
+    g.members.push(b);
+  }
+  const out: BeltGroup[] = [];
+  for (const g of groups.values()) {
+    const first = g.members[0].pos;
+    const bad = (why: string) => out.push({ members: g.members, complete: false, first, why });
+    if (!g.controller) { bad('no Controller data'); continue; }
+    if (!offset) { bad('no belt controller in the schematic'); continue; }
+    const ctrl = ctx.byPos.get(posKey(sub(g.controller, offset)));
+    if (!ctrl || ctrl.id !== BELT) { bad('controller outside the schematic'); continue; }
+    const own = readBlockPos(ctrl.nbt?.Controller);
+    if (!own || posKey(own) !== posKey(g.controller)) { bad('controller position holds a different belt'); continue; }
+    const len = ctrl.nbt?.Length;
+    if (typeof len !== 'number' || g.members.length !== len) { bad(`${g.members.length} of ${String(len)} segments`); continue; }
+    const idx = (b: BlockInstance) => (typeof b.nbt?.Index === 'number' ? (b.nbt.Index as number) : 0);
+    out.push({ members: [ctrl, ...g.members.filter((m) => m !== ctrl)].sort((a, b) => idx(a) - idx(b)), complete: true, first });
+  }
+  return out;
+}
+
+/** Network stop reason of the block at `p` from the v1 report (Create stops overstressed networks, breaks conflicts). */
+function stopReason(ctx: FlowBuildCtx, p: Vec3): string | undefined {
+  const m = ctx.machineReports.get(posKey(p));
+  if (m?.stopped) return m.stopped;
+  const br = ctx.blockReports.get(posKey(p));
+  const net = br?.network === undefined ? undefined : ctx.networks.get(br.network);
+  if (net?.status === 'conflict') return 'conflict';
+  if (net?.overstressed) return 'overstressed';
+  return undefined;
+}
+const networkAssumed = (ctx: FlowBuildCtx, p: Vec3): boolean => {
+  const br = ctx.blockReports.get(posKey(p));
+  return br?.network !== undefined && !!ctx.networks.get(br.network)?.assumed;
+};
+
+/** Processing machine node: v1 rate × 1 item per operation (assumed). */
+function machineNode(ctx: FlowBuildCtx, kind: 'machine' | 'basin', blockId: string, machine: string, at: Vec3, blocks: Vec3[]): number {
+  const rpm = ctx.rpm.get(posKey(at)) ?? 0;
+  const stop = stopReason(ctx, at);
+  const capacity = stop ? 0 : machineCapacity(machine, rpm);
+  const reason = stop ?? (rpm === 0 ? 'not moving' : undefined);
+  return addNode(ctx, { kind, blockId, blocks, capacity, source: 'assumed', split: 'overflow', ...(reason ? { reason } : {}) });
+}
+
+/** Items per extraction for an extracting funnel (FunnelBlockEntity.getAmountToExtract, FunnelBlockEntity.java:235-242). */
+function funnelAmount(b: BlockInstance): { capacity: number; source: CapSource } {
+  if (!BRASS_FUNNELS.has(b.id)) return { capacity: funnelCapacity(1), source: 'default_config' }; // no active filter → 1
+  // FilteringBehaviour: NBT key "FilterAmount" (FilteringBehaviour.java:92/100); 0 reads as a full stack (:104-106);
+  // without the key the behaviour keeps its default count 64 (:77).
+  const v = b.nbt?.FilterAmount;
+  if (typeof v !== 'number') return { capacity: funnelCapacity(64), source: 'default_config' };
+  return { capacity: funnelCapacity(v > 0 ? v : 64), source: 'file' };
+}
+
+type FunnelMode = 'push' | 'pull' | 'extract' | 'collect' | 'invalid';
+
+/** FunnelBlockEntity.determineCurrentMode (FunnelBlockEntity.java:68-93), without the PAUSED (powered) case. */
+function funnelMode(ctx: FlowBuildCtx, b: BlockInstance): FunnelMode {
+  if (!BELT_FUNNELS.has(b.id)) return b.props.extracting === 'true' ? 'extract' : 'collect';
+  if (b.props.shape === 'pulling') return 'pull';
+  if (b.props.shape === 'pushing') return 'push';
+  const bi = ctx.belts.get(posKey(rel(b.pos, 'down')));
+  if (!bi) return 'invalid';
+  // Incomplete belt below: its direction is unknown. Treat the funnel as taking from it (the belt then "feeds" the
+  // inventory, no unlimited supply) — the choice that cannot overstate throughput.
+  if (!bi.complete) return 'pull';
+  return bi.movement === b.props.horizontal_facing ? 'push' : 'pull';
+}
+
+/** BeltTunnelBlockEntity.updateTunnelConnections (BeltTunnelBlockEntity.java:142-173): sides and (unoccluded) flaps. */
+function tunnelSides(ctx: FlowBuildCtx, b: BlockInstance): { sides: Direction[]; flaps: Direction[] } {
+  const axis = b.props.horizontal_axis as Axis;
+  const shape = b.props.shape;
+  const straight = shape === 'straight' || shape === 'window' || shape === 'closed'; // BeltTunnelBlock.java:82-88
+  const sides: Direction[] = [];
+  const flaps: Direction[] = [];
+  for (const d of HORIZONTALS) {
+    if (axisOf(d) !== axis) {
+      const positive = isPositive(d) !== (axisOf(d) === 'z');
+      if (straight) continue;
+      if (positive && shape === 't_left') continue;
+      if (!positive && shape === 't_right') continue;
+    }
+    sides.push(d);
+    const next = ctx.byPos.get(posKey(rel(b.pos, d)));
+    if (next && (next.id === ANDESITE_TUNNEL || next.id === BRASS_TUNNEL)) continue;
+    if (next && BELT_FUNNELS.has(next.id) && next.props.shape === 'extended' && next.props.horizontal_facing === opposite(d)) continue;
+    flaps.push(d);
+  }
+  return { sides, flaps };
+}
+
+const isJunction = (b: BlockInstance) => b.props.shape === 'cross' || b.props.shape === 't_left' || b.props.shape === 't_right';
+
+/** Chest partner (vanilla ChestBlock.getConnectedDirection: LEFT → facing.getClockWise(), RIGHT → counter-clockwise). */
+function chestPartner(b: BlockInstance): Vec3 | undefined {
+  const f = b.props.facing;
+  if (!isDir(f) || !isHorizontal(f)) return undefined;
+  if (b.props.type === 'left') return rel(b.pos, clockwise(f));
+  if (b.props.type === 'right') return rel(b.pos, opposite(clockwise(f)));
+  return undefined;
+}
+
+export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph {
+  const byPos = new Map<string, BlockInstance>();
+  // Blocks with an item-flow role (most of a large build is 'other'), so the passes below stay cheap.
+  const flowBlocks: BlockInstance[] = [];
+  for (const b of s.blocks) {
+    byPos.set(posKey(b.pos), b);
+    if (classify(b.id) !== 'other') flowBlocks.push(b);
+  }
+  const rpm = new Map<string, number>();
+  const blockReports = new Map<string, BlockReport>();
+  for (const b of report.blocks) {
+    blockReports.set(posKey(b.pos), b);
+    if (b.rpm !== undefined) rpm.set(posKey(b.pos), b.rpm);
+  }
+  const ctx: FlowBuildCtx = {
+    s, report, byPos, nodes: [], out: [], in: [], nodeAt: new Map(), outHead: new Map(), belts: new Map(), rpm,
+    feeds: [], continues: [], warnings: [], blockReports,
+    machineReports: new Map(report.machines.map((m) => [posKey(m.pos), m])),
+    networks: new Map(report.networks.map((n) => [n.id, n])),
+    crusherAt: new Map(), edgeKeys: new Set(), outsideNodes: new Map(),
+  };
+  const at = (p: Vec3) => byPos.get(posKey(p));
+
+  // ---- Nodes ----
+
+  // Storage: double chests and multi-block vaults are one node.
+  const storageDone = new Set<string>();
+  const vaults = new Map<string, Vec3[]>();
+  for (const b of flowBlocks) {
+    if (classify(b.id) !== 'storage' || storageDone.has(posKey(b.pos))) continue;
+    if (b.id === 'create:item_vault') {
+      // ItemVaultBlockEntity.write (ItemVaultBlockEntity.java:297-308): members store the controller's absolute
+      // "Controller"; the controller only its own absolute "LastKnownPos". Both are world positions, so they match.
+      const c = readBlockPos(b.nbt?.Controller) ?? readBlockPos(b.nbt?.LastKnownPos);
+      const key = c ? posKey(c) : `self:${posKey(b.pos)}`;
+      const list = vaults.get(key);
+      if (list) list.push(b.pos);
+      else vaults.set(key, [b.pos]);
+      continue;
+    }
+    const blocks: Vec3[] = [b.pos];
+    const partner = chestPartner(b);
+    const pb = partner && at(partner);
+    if (pb && pb.id === b.id && chestPartner(pb) && posKey(chestPartner(pb)!) === posKey(b.pos)) blocks.push(pb.pos);
+    for (const p of blocks) storageDone.add(posKey(p));
+    addNode(ctx, { kind: 'storage', blockId: b.id, blocks, capacity: Infinity, source: 'file', split: 'overflow' });
+  }
+  for (const blocks of vaults.values()) {
+    addNode(ctx, { kind: 'storage', blockId: 'create:item_vault', blocks, capacity: Infinity, source: 'file', split: 'overflow' });
+  }
+
+  // Belts: one node per complete group; incomplete groups → not_followed + v1's belt-incomplete warning.
+  const groups = beltGroups(ctx);
+  const beltNodes: { node: number; g: BeltGroup; facing: Direction; rpm: number; info: BeltInfo }[] = [];
+  for (const g of groups) {
+    const blocks = g.members.map((m) => m.pos);
+    if (!g.complete) {
+      const node = addNode(ctx, { kind: 'not_followed', blockId: BELT, blocks, capacity: 0, source: 'file', split: 'overflow', reason: 'belt not fully inside the schematic' });
+      const w = report.warnings.find((x) => x.code === 'belt-incomplete' && x.pos && posKey(x.pos) === posKey(g.first));
+      ctx.warnings.push(w ?? {
+        code: 'belt-incomplete',
+        message: `Belt at ${posKey(g.first)} is not fully inside the schematic (${g.why}); it does not transmit rotation here.`,
+        pos: g.first,
+      });
+      for (const m of g.members) {
+        ctx.belts.set(posKey(m.pos), { node, complete: false, movement: 'north', moving: false, carries: false, horizontal: false });
+      }
+      continue;
+    }
+    const ctrl = g.members[0];
+    const facing = isDir(ctrl.props.horizontal_facing) ? ctrl.props.horizontal_facing : 'north';
+    const r = rpm.get(posKey(ctrl.pos)) ?? 0;
+    const slope = ctrl.props.slope;
+    const carries = slope !== 'vertical' && slope !== 'sideways'; // BeltBlock.canTransportObjects (BeltBlock.java:242)
+    const stop = stopReason(ctx, ctrl.pos);
+    let capacity = beltCapacity(r);
+    let reason: string | undefined;
+    if (!carries) { capacity = 0; reason = 'vertical or sideways belt carries no items'; }
+    else if (stop) { capacity = 0; reason = stop; }
+    else if (r === 0) { capacity = 0; reason = 'not moving'; }
+    const node = addNode(ctx, {
+      kind: 'belt', blockId: BELT, blocks, capacity, source: networkAssumed(ctx, ctrl.pos) ? 'assumed' : 'file', split: 'overflow',
+      ...(reason ? { reason } : {}),
+    });
+    const info: BeltInfo = { node, complete: true, movement: beltMovementFacing(facing, r), moving: r !== 0 && !stop, carries, horizontal: slope === 'horizontal' };
+    for (const m of g.members) ctx.belts.set(posKey(m.pos), info);
+    beltNodes.push({ node, g, facing, rpm: r, info });
+  }
+
+  // Depots.
+  for (const b of flowBlocks) {
+    if (classify(b.id) === 'depot') addNode(ctx, { kind: 'depot', blockId: b.id, blocks: [b.pos], capacity: Infinity, source: 'file', split: 'overflow' });
+  }
+
+  // Basins: with a press or mixer 2 above (BasinOperatingBlockEntity.java:175 getBasin = below(2); BasinBlockEntity.java:267)
+  // the basin node carries that machine's rate; without one it only holds items.
+  const basinProcessors = new Set<string>();
+  for (const b of flowBlocks) {
+    if (classify(b.id) !== 'basin') continue;
+    const top = rel(b.pos, 'up', 2);
+    const proc = at(top);
+    if (proc && (proc.id === PRESS || proc.id === MIXER)) {
+      basinProcessors.add(posKey(top));
+      machineNode(ctx, 'basin', b.id, proc.id === PRESS ? 'press' : 'mixer', top, [b.pos, top]);
+    } else {
+      addNode(ctx, { kind: 'basin', blockId: b.id, blocks: [b.pos], capacity: Infinity, source: 'file', split: 'overflow', reason: 'no mixer or press above' });
+    }
+  }
+
+  // Machines: press (not over a basin), millstone, saw facing up, crushing wheel pairs.
+  for (const b of flowBlocks) {
+    const k = posKey(b.pos);
+    if (b.id === PRESS && !basinProcessors.has(k)) machineNode(ctx, 'machine', b.id, 'press', b.pos, [b.pos]);
+    else if (b.id === MILLSTONE) machineNode(ctx, 'machine', b.id, 'millstone', b.pos, [b.pos]);
+    else if (b.id === SAW && b.props.facing === 'up') machineNode(ctx, 'machine', b.id, 'saw', b.pos, [b.pos]);
+  }
+  // Crushing wheels: CrushingWheelBlock.updateControllers (CrushingWheelBlock.java:60-100): a wheel and another wheel
+  // two blocks away (same axis, side not along the axis) make a controller in between; valid when both turn and
+  // their speeds have opposite signs; controller facing = nearest(axis × sideAxis × signum(speed) × side step).
+  for (const b of flowBlocks) {
+    if (b.id !== CRUSHING_WHEEL) continue;
+    const axis = b.props.axis as Axis;
+    for (const d of ['east', 'up', 'south'] as Direction[]) {
+      if (axisOf(d) === axis) continue;
+      const other = at(rel(b.pos, d, 2));
+      if (!other || other.id !== CRUSHING_WHEEL || other.props.axis !== axis) continue;
+      const c = rel(b.pos, d);
+      const cb = at(c);
+      if (cb && cb.id !== 'create:crushing_wheel_controller') continue;
+      const r1 = rpm.get(posKey(b.pos)) ?? 0;
+      const r2 = rpm.get(posKey(other.pos)) ?? 0;
+      const valid = r1 !== 0 && r2 !== 0 && (r1 > 0) !== (r2 > 0);
+      const node = machineNode(ctx, 'machine', CRUSHING_WHEEL, 'crushing_wheel', b.pos, [c, b.pos, other.pos]);
+      const stop2 = stopReason(ctx, other.pos);
+      if (!valid || stop2) {
+        ctx.nodes[node].capacity = 0;
+        ctx.nodes[node].reason = ctx.nodes[node].reason ?? stop2 ?? (r1 === 0 || r2 === 0 ? 'not moving' : 'wheels do not turn against each other');
+        ctx.crusherAt.set(node, { pos: c });
+      } else {
+        const v = cross(axis, axisOf(d)).map((x) => x * Math.sign(r1)) as Vec3; // side step of d is +1
+        ctx.crusherAt.set(node, { pos: c, facing: nearest(v) });
+      }
+    }
+  }
+
+  // Funnels.
+  const funnels: { node: number; b: BlockInstance; mode: FunnelMode }[] = [];
+  for (const b of flowBlocks) {
+    if (classify(b.id) !== 'funnel') continue;
+    const mode = funnelMode(ctx, b);
+    let capacity = Infinity;
+    let source: CapSource = 'file';
+    if (mode === 'push' || mode === 'extract') ({ capacity, source } = funnelAmount(b));
+    let reason: string | undefined;
+    if (b.props.powered === 'true') { capacity = 0; reason = 'powered (paused)'; }
+    else if (mode === 'invalid') { capacity = 0; reason = 'belt funnel without a belt below'; }
+    const node = addNode(ctx, { kind: 'funnel', blockId: b.id, blocks: [b.pos], capacity, source, split: 'overflow', ...(reason ? { reason } : {}) });
+    funnels.push({ node, b, mode });
+  }
+
+  // Tunnels: entry/exit nodes for the belt walk; brass tunnels connected side by side share one distribution hub.
+  const tunnelEntry = new Map<string, number>();
+  const tunnelExit = new Map<string, number>();
+  const tunnelSideOutputs: { from: number; b: BlockInstance; dirs: Direction[] }[] = [];
+  const tunnelBlocks = flowBlocks.filter((b) => b.id === ANDESITE_TUNNEL || b.id === BRASS_TUNNEL);
+  const sideInfo = new Map<string, ReturnType<typeof tunnelSides>>();
+  for (const b of tunnelBlocks) sideInfo.set(posKey(b.pos), tunnelSides(ctx, b));
+  const brassGroup = new Map<string, string>(); // pos → group root
+  const find = (k: string): string => { let r = k; while (brassGroup.get(r) !== r) r = brassGroup.get(r)!; return r; };
+  for (const b of tunnelBlocks) if (b.id === BRASS_TUNNEL) brassGroup.set(posKey(b.pos), posKey(b.pos));
+  // BrassTunnelBlockEntity.getAdjacent/determineIfConnected (BrassTunnelBlockEntity.java:698-729): neighbour brass tunnel
+  // to the left/right (ccw/cw of the positive axis direction), same axis, both with flaps.
+  for (const b of tunnelBlocks) {
+    if (b.id !== BRASS_TUNNEL || !sideInfo.get(posKey(b.pos))!.flaps.length) continue;
+    const axis = b.props.horizontal_axis as Axis;
+    const right = clockwise(axis === 'x' ? 'east' : 'south');
+    const nb = at(rel(b.pos, right));
+    if (nb?.id === BRASS_TUNNEL && nb.props.horizontal_axis === axis && sideInfo.get(posKey(nb.pos))!.flaps.length) {
+      brassGroup.set(find(posKey(nb.pos)), find(posKey(b.pos)));
+    }
+  }
+  const brassMembers = new Map<string, BlockInstance[]>();
+  for (const b of tunnelBlocks) {
+    if (b.id !== BRASS_TUNNEL) continue;
+    const r = find(posKey(b.pos));
+    const list = brassMembers.get(r);
+    if (list) list.push(b);
+    else brassMembers.set(r, [b]);
+  }
+  for (const b of tunnelBlocks) {
+    const k = posKey(b.pos);
+    const bi = ctx.belts.get(posKey(rel(b.pos, 'down')));
+    const onBelt = !!bi && bi.complete && bi.horizontal;
+    const { flaps } = sideInfo.get(k)!;
+    const axis = b.props.horizontal_axis as Axis;
+    if (b.id === ANDESITE_TUNNEL) {
+      // BeltTunnelInteractionHandler.flapTunnelsAndCheckIfStuck (BeltTunnelInteractionHandler.java:63-98): on a junction
+      // whose axis is the belt's, one item per side flap goes to the block beside the belt below; the rest continues.
+      const node = addNode(ctx, {
+        kind: 'tunnel', blockId: b.id, blocks: [b.pos], capacity: onBelt ? Infinity : 0, source: 'file', split: 'fixed',
+        ...(onBelt ? {} : { reason: 'not on a belt' }),
+      });
+      tunnelEntry.set(k, node);
+      tunnelExit.set(k, node);
+      if (onBelt && isJunction(b) && axisOf(bi!.movement) === axis) {
+        tunnelSideOutputs.push({ from: node, b, dirs: flaps.filter((d) => axisOf(d) !== axis) });
+      }
+    }
+  }
+  for (const members of brassMembers.values()) {
+    // hasDistributionBehaviour (BrassTunnelBlockEntity.java:484-497): flaps and (connected, or a flap across the axis).
+    const distributes = (b: BlockInstance) => {
+      const f = sideInfo.get(posKey(b.pos))!.flaps;
+      return f.length > 0 && (members.length > 1 || f.some((d) => axisOf(d) !== b.props.horizontal_axis));
+    };
+    const scroll = members[0].nbt?.ScrollValue;
+    const modeKnown = typeof scroll === 'number' && scroll >= 0 && scroll < TUNNEL_MODES.length;
+    const mode = TUNNEL_MODES[modeKnown ? (scroll as number) : 0];
+    const split = OVERFLOW_TUNNEL_MODES.has(mode) ? 'overflow' : 'fixed';
+    const source: CapSource = modeKnown ? 'default_config' : 'assumed';
+    const onBelt = (b: BlockInstance) => { const bi = ctx.belts.get(posKey(rel(b.pos, 'down'))); return !!bi && bi.complete && bi.horizontal; };
+    if (members.length === 1) {
+      const b = members[0];
+      const dist = distributes(b) && onBelt(b);
+      const node = addNode(ctx, {
+        kind: 'tunnel', blockId: b.id, blocks: [b.pos],
+        capacity: !onBelt(b) ? 0 : dist ? brassTunnelCapacity() : Infinity,
+        source: dist ? source : 'file', split: dist ? split : 'overflow',
+        ...(onBelt(b) ? {} : { reason: 'not on a belt' }),
+      });
+      tunnelEntry.set(posKey(b.pos), node);
+      tunnelExit.set(posKey(b.pos), node);
+      if (dist) tunnelSideOutputs.push({ from: node, b, dirs: brassSideDirs(ctx, b, sideInfo.get(posKey(b.pos))!) });
+      continue;
+    }
+    // Connected tunnels: each member takes stacks from its own belt at brassTunnelTimer, and all members' outputs are
+    // shared (gatherValidOutputs, BrassTunnelBlockEntity.java:499-519) → member nodes feeding one hub node.
+    const memberNodes = members.map((b) => addNode(ctx, {
+      kind: 'tunnel', blockId: b.id, blocks: [b.pos], capacity: onBelt(b) ? brassTunnelCapacity() : 0, source, split: 'overflow',
+      ...(onBelt(b) ? {} : { reason: 'not on a belt' }),
+    }));
+    const hub = addNode(ctx, { kind: 'tunnel', blockId: BRASS_TUNNEL, blocks: members.map((m) => m.pos), capacity: Infinity, source, split }, false);
+    for (const [i, b] of members.entries()) {
+      const node = memberNodes[i];
+      addEdge(ctx, node, hub);
+      tunnelEntry.set(posKey(b.pos), node);
+      tunnelExit.set(posKey(b.pos), hub);
+      if (onBelt(b)) tunnelSideOutputs.push({ from: hub, b, dirs: brassSideDirs(ctx, b, sideInfo.get(posKey(b.pos))!) });
+    }
+  }
+
+  // Depots with a press 2 above (DepotBehaviour.java:130): items leave the depot through the press.
+  for (const b of flowBlocks) {
+    if (classify(b.id) !== 'depot') continue;
+    const press = ctx.nodeAt.get(posKey(rel(b.pos, 'up', 2)));
+    if (press !== undefined && at(rel(b.pos, 'up', 2))?.id === PRESS) {
+      const depot = ctx.nodeAt.get(posKey(b.pos))!;
+      addEdge(ctx, depot, press);
+      ctx.outHead.set(depot, press);
+    }
+  }
+
+  // ---- Task 3 hooks ----
+  addChuteEdges(ctx);
+  addArmEdges(ctx);
+
+  // ---- Edges ----
+
+  // Funnels (inventory = the block behind the funnel: InvManipulationBehaviour on BlockFace(pos, facing.getOpposite()),
+  // FunnelBlockEntity.java:256-258).
+  for (const { node, b, mode } of funnels) {
+    const f = (BELT_FUNNELS.has(b.id) ? b.props.horizontal_facing : b.props.facing) as Direction;
+    if (!isDir(f)) continue;
+    const inv = rel(b.pos, opposite(f));
+    const below = rel(b.pos, 'down');
+    switch (mode) {
+      case 'push': {
+        // activateExtractingBeltFunnel (FunnelBlockEntity.java:198-233): inventory → DirectBeltInput below, side = facing.
+        extractFrom(ctx, inv, node);
+        const t = targetAt(ctx, below);
+        if (t.t === 'node' && acceptsDirect(ctx, t.node, below, f)) addEdge(ctx, node, t.node);
+        else if (t.t === 'not_followed') ctx.continues.push({ node, pos: below, id: t.id });
+        break;
+      }
+      case 'pull': {
+        // Belt below: the belt walk adds belt → funnel. Depot below: DepotBehaviour exports into a PULLING belt funnel
+        // (DepotBehaviour.java:174/186 tryExportingToBeltFunnel, DirectBeltInputBehaviour.java:114-133).
+        // A not-followed block below (incomplete belt, item drain) → it feeds the funnel.
+        const t = targetAt(ctx, below);
+        if (t.t === 'node' && ctx.nodes[t.node].kind === 'depot' && b.props.shape === 'pulling') addEdge(ctx, outputOf(ctx, t.node), node);
+        else if (t.t === 'not_followed') ctx.feeds.push({ node, pos: below, id: t.id });
+        insertIntoInventory(ctx, node, inv);
+        break;
+      }
+      case 'extract': {
+        // activateExtractor (FunnelBlockEntity.java:120-186): item entity spawned at the centre + facing × (.5 down,
+        // .25 sideways) and .45 lower when horizontal — inside the funnel's cell, so it falls to the block below.
+        // Facing up launches it upwards and it falls back on the funnel: no edge.
+        extractFrom(ctx, inv, node);
+        if (f !== 'up') dropInto(ctx, node, below, false);
+        break;
+      }
+      case 'collect': {
+        // An open funnel whose front faces out of the structure takes items from outside.
+        const front = rel(b.pos, f);
+        if (!inBounds(ctx, front)) addEdge(ctx, outsideNode(ctx, front, 'entry', ENTERS), node);
+        insertIntoInventory(ctx, node, inv);
+        break;
+      }
+      case 'invalid':
+        break;
+    }
+  }
+
+  // Tunnel side outputs: the block beside the belt segment below, taking direct input from that side
+  // (BeltTunnelInteractionHandler.java:74-87; BrassTunnelBlockEntity.addValidOutputsOf :521-563). No ejection sideways.
+  for (const { from, b, dirs } of tunnelSideOutputs) {
+    for (const d of dirs) insertInto(ctx, from, rel(rel(b.pos, 'down'), d), d, false);
+  }
+
+  // Belts: walk segments in travel order (BeltInventory.tick, BeltInventory.java:80-233). Per segment: tunnel (flapped
+  // when an item enters the segment), processing 2 above (horizontal belts only, :153), belt funnels (:166).
+  // Processing moves the "head" (where later outputs take items from); a pulling funnel facing against the movement
+  // catches everything ("blocking", BeltFunnelInteractionHandler.java:38-52), so nothing passes it.
+  for (const { node, g, facing, rpm: r, info } of beltNodes) {
+    const positive = directionAwareSpeed(facing, r) > 0;
+    const segs = positive ? g.members : [...g.members].reverse();
+    const mv = info.movement;
+    const vec = DIR_VEC[facing];
+    // BeltHelper.getPositionForOffset (BeltHelper.java:70-79): offset -1 / Length are one step along facing from the
+    // first / last segment, at the same height as that segment.
+    const first = g.members[0].pos;
+    const last = g.members[g.members.length - 1].pos;
+    const before = positive ? sub(first, vec) : add(last, vec);
+    const next = positive ? add(last, vec) : sub(first, vec);
+    if (!info.carries) continue;
+    if (!inBounds(ctx, before)) addEdge(ctx, outsideNode(ctx, before, 'entry', ENTERS), node);
+
+    let head = node;
+    let stopped = false;
+    for (const seg of segs) {
+      const up = rel(seg.pos, 'up');
+      const tk = posKey(up);
+      if (info.horizontal && tunnelEntry.has(tk)) {
+        addEdge(ctx, head, tunnelEntry.get(tk)!);
+        head = tunnelExit.get(tk)!;
+      }
+      if (info.horizontal) {
+        const top = rel(seg.pos, 'up', 2);
+        const tb = at(top);
+        if (tb?.id === PRESS && !basinProcessors.has(posKey(top))) {
+          const press = ctx.nodeAt.get(posKey(top))!;
+          addEdge(ctx, head, press);
+          head = press;
+        } else if (tb && BELT_PROCESSORS_NOT_FOLLOWED.has(tb.id)) {
+          ctx.continues.push({ node: head, pos: top, id: tb.id });
+        }
+      }
+      const fb = at(up);
+      if (fb && BELT_FUNNELS.has(fb.id)) {
+        // BeltFunnelInteractionHandler.checkForFunnels (BeltFunnelInteractionHandler.java:36-58)
+        const ff = fb.props.horizontal_facing;
+        const fnode = ctx.nodeAt.get(tk)!;
+        if (ff !== mv && fb.props.shape !== 'pushing') {
+          const blocking = ff === opposite(mv);
+          if (fb.props.powered === 'true') {
+            if (blocking) { addEdge(ctx, head, fnode); stopped = true; } // stuck in front of a paused funnel
+          } else {
+            addEdge(ctx, head, fnode);
+            if (blocking) stopped = true;
+          }
+        }
+      }
+      if (stopped) break;
+    }
+    if (!stopped) insertInto(ctx, head, next, mv, true);
+  }
+
+  // Saw facing up: output along getItemMovementVec (SawBlockEntity.java:333-337), first into a PULLING belt funnel above
+  // facing against it (tryExportingToBeltFunnel, :212-222), else DirectBeltInput at pos + movement (:225-245), else ejected.
+  for (const b of flowBlocks) {
+    if (b.id !== SAW || b.props.facing !== 'up') continue;
+    const node = ctx.nodeAt.get(posKey(b.pos))!;
+    const alongX = b.props.axis_along_first !== 'true';
+    const sign = (ctx.rpm.get(posKey(b.pos)) ?? 0) < 0 ? -1 : 1;
+    const mv: Direction = alongX ? (sign > 0 ? 'east' : 'west') : sign > 0 ? 'north' : 'south';
+    const fb = at(rel(b.pos, 'up'));
+    if (fb && BELT_FUNNELS.has(fb.id) && fb.props.shape === 'pulling' && fb.props.horizontal_facing === opposite(mv)) {
+      addEdge(ctx, node, ctx.nodeAt.get(posKey(fb.pos))!);
+      continue;
+    }
+    insertInto(ctx, node, rel(b.pos, mv), mv, true);
+  }
+
+  // Crushers: CrushingWheelControllerBlockEntity.tick output (CrushingWheelControllerBlockEntity.java:156-200): facing
+  // not up → DirectBeltInput at below().relative(facing, horizontal ? 1 : 0) from side `facing`, else ejected at
+  // centre + .55 × facing; facing up shoots items out of the top.
+  for (const [node, { pos: c, facing: f }] of ctx.crusherAt) {
+    if (!f) continue;
+    if (f === 'up') { addEdge(ctx, node, outsideNode(ctx, rel(c, 'up'), 'exit', EJECTED)); continue; }
+    const nextPos = rel(rel(c, 'down'), f, isHorizontal(f) ? 1 : 0);
+    const t = targetAt(ctx, nextPos);
+    if (t.t === 'node' && acceptsDirect(ctx, t.node, nextPos, f)) addEdge(ctx, node, t.node);
+    else if (t.t === 'not_followed') ctx.continues.push({ node, pos: nextPos, id: t.id });
+    else dropInto(ctx, node, rel(c, f), true);
+  }
+
+  // Basin outputs: facing horizontal → the inventory at below().relative(facing) (BasinBlockEntity.java:537-541).
+  for (const b of flowBlocks) {
+    if (classify(b.id) !== 'basin') continue;
+    const f = b.props.facing;
+    if (!isDir(f) || !isHorizontal(f)) continue;
+    insertIntoInventory(ctx, ctx.nodeAt.get(posKey(b.pos))!, rel(rel(b.pos, 'down'), f));
+  }
+
+  // Entries: storage with outgoing edges and none incoming; open ends pointing in.
+  const entries: number[] = [];
+  ctx.nodes.forEach((n, i) => {
+    if ((n.kind === 'storage' || n.kind === 'outside') && ctx.out[i].length > 0 && ctx.in[i].length === 0) entries.push(i);
+  });
+
+  return { nodes: ctx.nodes, out: ctx.out, in: ctx.in, entries, feeds: ctx.feeds, continues: ctx.continues, warnings: ctx.warnings };
+}
+
+/**
+ * Brass tunnel side outputs (addValidOutputsOf, BrassTunnelBlockEntity.java:521-563): sides across the belt, skipping
+ * one with a PULLING belt funnel facing that way (that funnel is fed by the belt walk). Along-belt continuation is the
+ * belt walk's job.
+ */
+function brassSideDirs(ctx: FlowBuildCtx, b: BlockInstance, info: { sides: Direction[] }): Direction[] {
+  const bi = ctx.belts.get(posKey(rel(b.pos, 'down')));
+  if (!bi) return [];
+  return info.sides.filter((d) => {
+    if (axisOf(d) === axisOf(bi.movement)) return false;
+    const f = ctx.byPos.get(posKey(rel(b.pos, d)));
+    return !(f && BELT_FUNNELS.has(f.id) && f.props.shape === 'pulling' && f.props.horizontal_facing === d);
+  });
+}
+
+const AXIS_VEC: Record<Axis, Vec3> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+function cross(a: Axis, b: Axis): Vec3 {
+  const u = AXIS_VEC[a];
+  const v = AXIS_VEC[b];
+  return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+}
+function nearest(v: Vec3): Direction {
+  const ax = v.map(Math.abs);
+  const i = ax[0] >= ax[1] && ax[0] >= ax[2] ? 0 : ax[1] >= ax[2] ? 1 : 2;
+  const pos = v[i] > 0;
+  return i === 0 ? (pos ? 'east' : 'west') : i === 1 ? (pos ? 'up' : 'down') : pos ? 'south' : 'north';
+}

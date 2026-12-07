@@ -168,5 +168,210 @@
     "id": "minecraft:dropper",
     "kind": "not_followed",
     "ref": "vanilla"
+  },
+  {
+    "id": "create:white_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:orange_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:magenta_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:light_blue_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:yellow_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:lime_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:pink_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:gray_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:light_gray_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:cyan_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:purple_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:blue_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:brown_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:green_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:red_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:black_postbox",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/postbox/PostboxBlock.java"
+  },
+  {
+    "id": "create:factory_gauge",
+    "kind": "not_followed",
+    "ref": "content/logistics/factoryBoard/FactoryPanelBlock.java"
+  },
+  {
+    "id": "create:andesite_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:brass_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:copper_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:white_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:orange_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:magenta_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:light_blue_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:yellow_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:lime_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:pink_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:gray_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:light_gray_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:cyan_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:purple_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:blue_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:brown_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:green_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:red_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:black_table_cloth",
+    "kind": "not_followed",
+    "ref": "content/logistics/tableCloth/TableClothBlock.java"
+  },
+  {
+    "id": "create:portable_storage_interface",
+    "kind": "not_followed",
+    "ref": "content/contraptions/actors/psi/PortableStorageInterfaceBlock.java"
+  },
+  {
+    "id": "create:mechanical_plough",
+    "kind": "not_followed",
+    "ref": "content/contraptions/actors/plough/PloughBlock.java"
+  },
+  {
+    "id": "create:track_observer",
+    "kind": "not_followed",
+    "ref": "content/trains/observer/TrackObserverBlock.java"
+  },
+  {
+    "id": "create:controls",
+    "kind": "not_followed",
+    "ref": "content/contraptions/actors/trainControls/ControlsBlock.java"
+  },
+  {
+    "id": "create:contraption_controls",
+    "kind": "not_followed",
+    "ref": "content/contraptions/actors/contraptionControls/ContraptionControlsBlock.java"
   }
 ]
