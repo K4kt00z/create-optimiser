@@ -42,6 +42,12 @@ const at = (g: FlowGraph, p: Vec3): FlowNode => {
   return n;
 };
 const hasEdge = (g: FlowGraph, a: FlowNode, b: FlowNode) => g.out[a.id].includes(b.id);
+const reaches = (g: FlowGraph, a: FlowNode, b: FlowNode) => {
+  const seen = new Set([a.id]);
+  const stack = [a.id];
+  while (stack.length) for (const j of g.out[stack.pop()!]) if (!seen.has(j)) { seen.add(j); stack.push(j); }
+  return seen.has(b.id) && a.id !== b.id;
+};
 const consistent = (g: FlowGraph) => {
   g.out.forEach((os, i) => os.forEach((j) => expect(g.in[j]).toContain(i)));
   g.in.forEach((is, j) => is.forEach((i) => expect(g.out[i]).toContain(j)));
@@ -66,7 +72,7 @@ function line(beltRpm: number, opts: { firstFunnel?: B } = {}): Schematic {
 }
 
 describe('buildFlowGraph: belt line', () => {
-  it('chest → funnel → belt → press → funnel → vault, edges in travel direction', () => {
+  it('chest → funnel → belt → press → belt → funnel → vault: the belt is cut into ranges at the press and the end funnel', () => {
     const s = line(-64);
     const r = analyze(s);
     expect(r.blocks.find((b) => b.id === 'create:belt')!.rpm).toBe(-64);
@@ -74,22 +80,25 @@ describe('buildFlowGraph: belt line', () => {
     consistent(g);
     const chest = at(g, [0, 1, 1]);
     const f1 = at(g, [1, 1, 1]);
-    const bl = at(g, [2, 0, 1]);
+    const b1 = at(g, [2, 0, 1]);
     const press = at(g, [3, 2, 1]);
+    const b2 = at(g, [4, 0, 1]);
     const f2 = at(g, [5, 1, 1]);
     const vault = at(g, [6, 1, 1]);
-    expect([chest, f1, bl, press, f2, vault].map((n) => n.kind)).toEqual(['storage', 'funnel', 'belt', 'machine', 'funnel', 'storage']);
-    expect(bl.blocks).toHaveLength(5);
+    expect([chest, f1, b1, press, b2, f2, vault].map((n) => n.kind)).toEqual(['storage', 'funnel', 'belt', 'machine', 'belt', 'funnel', 'storage']);
+    // range 1 = segments x=1..3 (ends at the press), range 2 = x=4..5 (ends at the blocking funnel)
+    expect(b1.blocks).toEqual([[1, 0, 1], [2, 0, 1], [3, 0, 1]]);
+    expect(b2.blocks).toEqual([[4, 0, 1], [5, 0, 1]]);
     expect(hasEdge(g, chest, f1)).toBe(true);
-    expect(hasEdge(g, f1, bl)).toBe(true);
-    expect(hasEdge(g, bl, press)).toBe(true);
-    expect(hasEdge(g, press, f2)).toBe(true);
+    expect(hasEdge(g, f1, b1)).toBe(true);
+    expect(hasEdge(g, b1, press)).toBe(true);
+    expect(hasEdge(g, press, b2)).toBe(true);
+    expect(hasEdge(g, b2, f2)).toBe(true);
     expect(hasEdge(g, f2, vault)).toBe(true);
-    // nothing flows backwards, and the belt's only path to the end funnel is through the press
-    expect(hasEdge(g, bl, f2)).toBe(false);
-    expect(hasEdge(g, f1, chest)).toBe(false);
-    expect(hasEdge(g, vault, f2)).toBe(false);
-    expect(bl.capacity).toBe(beltCapacity(64));
+    expect(hasEdge(g, b1, b2)).toBe(false);
+    expect(reaches(g, vault, chest)).toBe(false);
+    expect(b1.capacity).toBe(beltCapacity(64));
+    expect(b2.capacity).toBe(beltCapacity(64));
     expect(press.capacity).toBeCloseTo(machineCapacity('press', 64), 9);
     expect(press.source).toBe('assumed');
     // andesite funnel extracting onto the belt: 1 item per extraction (FunnelBlockEntity.getAmountToExtract)
@@ -106,17 +115,20 @@ describe('buildFlowGraph: belt line', () => {
     consistent(g);
     const chest = at(g, [0, 1, 1]);
     const f1 = at(g, [1, 1, 1]);
-    const bl = at(g, [2, 0, 1]);
     const press = at(g, [3, 2, 1]);
     const f2 = at(g, [5, 1, 1]);
     const vault = at(g, [6, 1, 1]);
+    // travel west: range x=5..3 (ends at the press), range x=2..1 (ends at the blocking funnel)
+    const b1 = at(g, [5, 0, 1]);
+    const b2 = at(g, [2, 0, 1]);
+    expect(b1.blocks).toEqual([[5, 0, 1], [4, 0, 1], [3, 0, 1]]);
     expect(hasEdge(g, vault, f2)).toBe(true);
-    expect(hasEdge(g, f2, bl)).toBe(true);
-    expect(hasEdge(g, bl, press)).toBe(true);
-    expect(hasEdge(g, press, f1)).toBe(true);
+    expect(hasEdge(g, f2, b1)).toBe(true);
+    expect(hasEdge(g, b1, press)).toBe(true);
+    expect(hasEdge(g, press, b2)).toBe(true);
+    expect(hasEdge(g, b2, f1)).toBe(true);
     expect(hasEdge(g, f1, chest)).toBe(true);
-    expect(hasEdge(g, chest, f1)).toBe(false);
-    expect(hasEdge(g, f1, bl)).toBe(false);
+    expect(reaches(g, chest, vault)).toBe(false);
     expect(g.entries).toEqual([vault.id]);
   });
 
@@ -428,9 +440,9 @@ describe('buildFlowGraph: crushers, saws, brass tunnel groups', () => {
     expect(g.out[m2.id]).toEqual([hub]);
     expect(g.nodes[hub].split).toBe('fixed');
     expect(g.nodes[hub].blocks).toHaveLength(2);
-    // the hub feeds both belts' continuations (here: both belt ends eject → two exits)
-    expect(g.out[hub]).toHaveLength(2);
-    expect(g.out[hub].every((n) => g.nodes[n].kind === 'outside')).toBe(true);
+    // the hub feeds both belts' continuations (the ranges after the tunnels), which eject at their ends
+    expect(g.out[hub].map((n) => g.nodes[n].blocks[0])).toEqual([[4, 0, 1], [4, 0, 2]]);
+    for (const n of g.out[hub]) expect(g.out[n].map((o) => g.nodes[o].kind)).toEqual(['outside']);
     expect(hasEdge(g, at(g, [1, 0, 1]), m1)).toBe(true);
     expect(hasEdge(g, at(g, [1, 0, 2]), m2)).toBe(true);
   });
@@ -459,5 +471,114 @@ describe('buildFlowGraph: funnels at edges and on incomplete belts', () => {
     expect(hasEdge(g, out, f)).toBe(true);
     expect(hasEdge(g, f, at(g, [1, 0, 1]))).toBe(true);
     expect(g.entries).toEqual([out.id]);
+  });
+});
+
+describe('fix round 1 regressions', () => {
+  it('[I1] pulling funnel into a furnace (known, not modelled) → continues', () => {
+    const g = flow(sch([
+      ...belt([1, 0, 1], 3, 'east'),
+      motor([1, 0, 0], 'south', -64),
+      { pos: [3, 1, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'west', shape: 'retracted', powered: 'false' } },
+      { pos: [4, 1, 1], id: 'minecraft:furnace', props: { facing: 'north' } },
+    ]));
+    const f = at(g, [3, 1, 1]);
+    expect(g.continues).toEqual([{ node: f.id, pos: [4, 1, 1], id: 'minecraft:furnace' }]);
+  });
+  it('[I1] funnel extracting from a mechanical crafter → feeds', () => {
+    const g = flow(sch([
+      ...belt([1, 0, 1], 3, 'east'),
+      motor([1, 0, 0], 'south', -64),
+      { pos: [2, 2, 1], id: 'create:mechanical_crafter', props: { facing: 'down' } },
+      { pos: [2, 1, 1], id: 'create:andesite_funnel', props: { facing: 'down', extracting: 'true', powered: 'false' } },
+    ]));
+    const f = at(g, [2, 1, 1]);
+    expect(g.feeds).toEqual([{ node: f.id, pos: [2, 2, 1], id: 'create:mechanical_crafter' }]);
+  });
+  it('[I2] deployer over a belt stops the walk; the rest of the belt is fed by it', () => {
+    const g = flow(sch([
+      ...belt([1, 0, 1], 5, 'east'),
+      motor([1, 0, 0], 'south', -64),
+      { pos: [3, 2, 1], id: 'create:deployer', props: { facing: 'down' } },
+    ]));
+    consistent(g);
+    const b1 = at(g, [1, 0, 1]);
+    const b2 = at(g, [4, 0, 1]);
+    expect(b1.id).not.toBe(b2.id);
+    expect(hasEdge(g, b1, b2)).toBe(false);
+    expect(g.continues).toEqual([{ node: b1.id, pos: [3, 2, 1], id: 'create:deployer' }]);
+    expect(g.feeds).toEqual([{ node: b2.id, pos: [3, 2, 1], id: 'create:deployer' }]);
+  });
+  it('[I2] spout over a depot: the depot continues into it, a funnel taking from the depot is fed by it', () => {
+    const g = flow(sch([
+      { pos: [2, 0, 1], id: 'create:depot' },
+      { pos: [2, 2, 1], id: 'create:spout' },
+      { pos: [3, 0, 1], id: 'create:andesite_funnel', props: { facing: 'east', extracting: 'true', powered: 'false' } },
+    ]));
+    const depot = at(g, [2, 0, 1]);
+    const f = at(g, [3, 0, 1]);
+    expect(hasEdge(g, depot, f)).toBe(false);
+    expect(g.continues).toEqual([{ node: depot.id, pos: [2, 2, 1], id: 'create:spout' }]);
+    expect(g.feeds).toEqual([{ node: f.id, pos: [2, 2, 1], id: 'create:spout' }]);
+  });
+  it('[I3] input downstream of a side output never reaches it (probe)', () => {
+    const g = flow(sch([
+      ...belt([1, 0, 1], 8, 'east'),
+      motor([1, 0, 0], 'south', -64),
+      // side pulling funnel at segment x=3 into a chest at z=2
+      { pos: [3, 1, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'north', shape: 'retracted', powered: 'false' } },
+      { pos: [3, 1, 2], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      // pushing funnel at segment x=6 fed by a barrel behind it (west)
+      { pos: [6, 1, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+      { pos: [5, 1, 1], id: 'minecraft:barrel', props: { facing: 'up' } },
+    ]));
+    consistent(g);
+    const barrel = at(g, [5, 1, 1]);
+    const chest = at(g, [3, 1, 2]);
+    const side = at(g, [3, 1, 1]);
+    const push = at(g, [6, 1, 1]);
+    expect(reaches(g, barrel, chest)).toBe(false);
+    expect(hasEdge(g, barrel, push)).toBe(true);
+    expect(hasEdge(g, push, at(g, [6, 0, 1]))).toBe(true);
+    expect(hasEdge(g, at(g, [1, 0, 1]), side)).toBe(true);
+    expect(hasEdge(g, side, chest)).toBe(true);
+    // the barrel's line ends at the belt end (ejected / leaves the structure)
+    expect(reaches(g, barrel, g.nodes.find((n) => n.kind === 'outside')!)).toBe(true);
+  });
+  it('[I4] crusher output onto a belt that refuses that side stays stuck (no edge, reason)', () => {
+    // Wheels axis y at x=1 (+64) and x=3 (-64): controller (2,1,1) facing nearest(y × x × +1) = north; output goes to
+    // below().relative(north) = (2,0,0) from side north. A belt there moving south refuses it; moving north takes it.
+    const crusherOver = (beltRpm: number) => flow(sch([
+      { pos: [1, 1, 1], id: 'create:crushing_wheel', props: { axis: 'y' } },
+      motor([1, 0, 1], 'up', 64),
+      { pos: [3, 1, 1], id: 'create:crushing_wheel', props: { axis: 'y' } },
+      motor([3, 0, 1], 'up', -64),
+      ...belt([2, 0, 0], 2, 'south'),
+      motor([1, 0, 0], 'east', beltRpm),
+    ]));
+    const refused = crusherOver(64);
+    const c = at(refused, [2, 1, 1]);
+    expect(refused.out[c.id]).toEqual([]);
+    expect(c.reason).toBe('output blocked');
+    const taken = crusherOver(-64);
+    const c2 = at(taken, [2, 1, 1]);
+    expect(taken.out[c2.id]).toEqual([at(taken, [2, 0, 0]).id]);
+    expect(c2.reason).toBeUndefined();
+  });
+  it('[M5] belt end into a known solid block explains the line end', () => {
+    const g = flow(sch([
+      ...belt([1, 0, 1], 3, 'east'),
+      motor([1, 0, 0], 'south', -64),
+      { pos: [4, 0, 1], id: 'minecraft:stone' },
+    ]));
+    expect(at(g, [1, 0, 1]).reason).toBe('output blocked by stone');
+  });
+  it('[M5] saw output into a known solid block explains the line end', () => {
+    const g = flow(sch([
+      { pos: [4, 1, 1], id: 'create:mechanical_saw', props: { facing: 'up', axis_along_first: 'false' } },
+      motor([4, 1, 0], 'south', 64),
+      { pos: [5, 1, 1], id: 'minecraft:stone' },
+    ]));
+    expect(at(g, [4, 1, 1]).reason).toBe('output blocked by stone');
   });
 });

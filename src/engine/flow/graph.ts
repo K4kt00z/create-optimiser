@@ -71,6 +71,11 @@ export interface FlowBuildCtx {
   networks: Map<number, NetworkReport>;
   /** crusher machine node → controller position (the gap between the wheels) and facing when the pair is valid */
   crusherAt: Map<number, { pos: Vec3; facing?: Direction }>;
+  /**
+   * Nodes whose items are taken over by a not-followed processor (a deployer/spout 2 above a depot): whatever takes
+   * from them is fed by that block (`feeds`), not by the node. Use `takeFrom`.
+   */
+  outFedBy: Map<number, { pos: Vec3; id: string }>;
   /** private: edge dedupe, outside-node lookup */
   edgeKeys: Set<string>;
   outsideNodes: Map<string, number>;
@@ -208,22 +213,47 @@ const extractable = (n: FlowNode, b: BlockInstance | undefined) =>
   n.kind === 'storage' || n.kind === 'depot' || n.kind === 'basin' || n.kind === 'chute' ||
   (n.kind === 'machine' && b?.id === MILLSTONE);
 
+/** Blocks with a DirectBeltInputBehaviour (they refuse or take; they are never "empty" for an ejecting output). */
+function hasDirectInput(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {
+  const n = ctx.nodes[node];
+  const b = ctx.byPos.get(posKey(p));
+  switch (n.kind) {
+    case 'belt': case 'depot': case 'funnel': case 'basin': case 'chute': return true;
+    case 'machine': {
+      if (b?.id === MILLSTONE || b?.id === SAW) return true;
+      const c = ctx.crusherAt.get(node);
+      return !!c && posKey(c.pos) === posKey(p);
+    }
+    default: return false;
+  }
+}
+
+const shortId = (id: string) => id.replace(/^[^:]*:/, '');
+/** Explain a line end on the node that could not hand items on (keeps an existing reason). */
+function blockedAt(ctx: FlowBuildCtx, node: number, id: string): void {
+  ctx.nodes[node].reason ??= `output blocked by ${shortId(id)}`;
+}
+
 /**
- * `from` hands items to the block at `p` through DirectBeltInputBehaviour (`side` = travel direction). When nothing
- * there takes direct input and `eject` is set, the items are ejected into `p` and fall (BeltInventory.java:318-341
- * resolveEnding: INSERT, else BLOCKED on a solid face, else EJECT). Known non-logistics blocks count as solid (blocked):
- * the choice that cannot overstate throughput.
+ * `from` hands items to the block at `p` through DirectBeltInputBehaviour (`side` = travel direction).
+ * - A block with direct input takes them if it accepts that side; if it refuses, the items wait (no edge, `from` gets
+ *   reason "output blocked by …").
+ * - mode 'belt' (BeltInventory.java:318-341 resolveEnding: INSERT, else BLOCKED on a solid face, else EJECT) and
+ *   'eject' (saw, SawBlockEntity.java:225-245: insert, else eject): an empty cell → the items are ejected and fall. Any
+ *   other known block (no direct input) counts as blocking — the choice that cannot overstate throughput.
+ * - mode 'side' (tunnel side outputs, BeltTunnelInteractionHandler.java:79-84): nothing happens without direct input.
  */
-export function insertInto(ctx: FlowBuildCtx, from: number, p: Vec3, side: Direction, eject: boolean): void {
+export function insertInto(ctx: FlowBuildCtx, from: number, p: Vec3, side: Direction, mode: 'belt' | 'eject' | 'side'): void {
   const t = targetAt(ctx, p);
   switch (t.t) {
     case 'node':
       if (acceptsDirect(ctx, t.node, p, side)) addEdge(ctx, from, t.node);
+      else if (mode !== 'side') blockedAt(ctx, from, ctx.byPos.get(posKey(p))?.id ?? ctx.nodes[t.node].blockId);
       return;
     case 'not_followed': ctx.continues.push({ node: from, pos: p, id: t.id }); return;
     case 'outside': addEdge(ctx, from, outsideNode(ctx, p, 'exit', LEAVES)); return;
-    case 'empty': if (eject) dropInto(ctx, from, p, true); return;
-    case 'other': return;
+    case 'empty': if (mode !== 'side') dropInto(ctx, from, p, true); return;
+    case 'other': if (mode !== 'side') blockedAt(ctx, from, t.id); return;
   }
 }
 
@@ -249,15 +279,23 @@ export function dropInto(ctx: FlowBuildCtx, from: number, p: Vec3, world: boolea
 export function insertIntoInventory(ctx: FlowBuildCtx, from: number, p: Vec3): void {
   const t = targetAt(ctx, p);
   if (t.t === 'node' && insertable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) addEdge(ctx, from, t.node);
-  else if (t.t === 'not_followed') ctx.continues.push({ node: from, pos: p, id: t.id });
+  // Not-followed blocks AND any other known inventory v3a does not model (furnaces, shulker boxes, crafters, …).
+  else if (t.t === 'not_followed' || t.t === 'other') ctx.continues.push({ node: from, pos: p, id: t.id });
   else if (t.t === 'outside') addEdge(ctx, from, outsideNode(ctx, p, 'exit', LEAVES));
+}
+
+/** `to` takes the items leaving `node` (through a processor above it, or fed by a not-followed processor). */
+export function takeFrom(ctx: FlowBuildCtx, node: number, to: number): void {
+  const nf = ctx.outFedBy.get(node);
+  if (nf) ctx.feeds.push({ node: to, pos: nf.pos, id: nf.id });
+  else addEdge(ctx, outputOf(ctx, node), to);
 }
 
 /** `to` extracts from the inventory at `p`. */
 export function extractFrom(ctx: FlowBuildCtx, p: Vec3, to: number): void {
   const t = targetAt(ctx, p);
-  if (t.t === 'node' && extractable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) addEdge(ctx, outputOf(ctx, t.node), to);
-  else if (t.t === 'not_followed') ctx.feeds.push({ node: to, pos: p, id: t.id });
+  if (t.t === 'node' && extractable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) takeFrom(ctx, t.node, to);
+  else if (t.t === 'not_followed' || t.t === 'other') ctx.feeds.push({ node: to, pos: p, id: t.id });
   else if (t.t === 'outside') addEdge(ctx, outsideNode(ctx, p, 'entry', ENTERS), to);
 }
 
@@ -413,7 +451,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     feeds: [], continues: [], warnings: [], blockReports,
     machineReports: new Map(report.machines.map((m) => [posKey(m.pos), m])),
     networks: new Map(report.networks.map((n) => [n.id, n])),
-    crusherAt: new Map(), edgeKeys: new Set(), outsideNodes: new Map(),
+    crusherAt: new Map(), outFedBy: new Map(), edgeKeys: new Set(), outsideNodes: new Map(),
   };
   const at = (p: Vec3) => byPos.get(posKey(p));
 
@@ -447,7 +485,10 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
 
   // Belts: one node per complete group; incomplete groups → not_followed + v1's belt-incomplete warning.
   const groups = beltGroups(ctx);
-  const beltNodes: { node: number; g: BeltGroup; facing: Direction; rpm: number; info: BeltInfo }[] = [];
+  const beltNodes: {
+    nodes: number[]; ranges: BlockInstance[][]; g: BeltGroup; facing: Direction; positive: boolean; movement: Direction;
+    carries: boolean; horizontal: boolean;
+  }[] = [];
   for (const g of groups) {
     const blocks = g.members.map((m) => m.pos);
     if (!g.complete) {
@@ -468,19 +509,35 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     const r = rpm.get(posKey(ctrl.pos)) ?? 0;
     const slope = ctrl.props.slope;
     const carries = slope !== 'vertical' && slope !== 'sideways'; // BeltBlock.canTransportObjects (BeltBlock.java:242)
+    const horizontal = slope === 'horizontal';
     const stop = stopReason(ctx, ctrl.pos);
     let capacity = beltCapacity(r);
     let reason: string | undefined;
     if (!carries) { capacity = 0; reason = 'vertical or sideways belt carries no items'; }
     else if (stop) { capacity = 0; reason = stop; }
     else if (r === 0) { capacity = 0; reason = 'not moving'; }
-    const node = addNode(ctx, {
-      kind: 'belt', blockId: BELT, blocks, capacity, source: networkAssumed(ctx, ctrl.pos) ? 'assumed' : 'file', split: 'overflow',
-      ...(reason ? { reason } : {}),
+    const movement = beltMovementFacing(facing, r);
+    const positive = directionAwareSpeed(facing, r) > 0;
+    const order = positive ? g.members : [...g.members].reverse();
+    // Ranges: the belt is cut after every segment that holds an output, processor or tunnel, so an input only reaches
+    // the outputs downstream of it. Inputs join the range containing their segment.
+    const ranges: BlockInstance[][] = [];
+    let cur: BlockInstance[] = [];
+    for (const seg of order) {
+      cur.push(seg);
+      if (carries && segmentElements(ctx, seg, horizontal, movement).length) { ranges.push(cur); cur = []; }
+    }
+    if (cur.length) ranges.push(cur);
+    const nodes = ranges.map((segs) => {
+      const node = addNode(ctx, {
+        kind: 'belt', blockId: BELT, blocks: segs.map((m) => m.pos), capacity, source: networkAssumed(ctx, ctrl.pos) ? 'assumed' : 'file',
+        split: 'overflow', ...(reason ? { reason } : {}),
+      });
+      const info: BeltInfo = { node, complete: true, movement, moving: r !== 0 && !stop, carries, horizontal };
+      for (const m of segs) ctx.belts.set(posKey(m.pos), info);
+      return node;
     });
-    const info: BeltInfo = { node, complete: true, movement: beltMovementFacing(facing, r), moving: r !== 0 && !stop, carries, horizontal: slope === 'horizontal' };
-    for (const m of g.members) ctx.belts.set(posKey(m.pos), info);
-    beltNodes.push({ node, g, facing, rpm: r, info });
+    beltNodes.push({ nodes, ranges, g, facing, positive, movement, carries, horizontal });
   }
 
   // Depots.
@@ -592,6 +649,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     if (b.id === ANDESITE_TUNNEL) {
       // BeltTunnelInteractionHandler.flapTunnelsAndCheckIfStuck (BeltTunnelInteractionHandler.java:63-98): on a junction
       // whose axis is the belt's, one item per side flap goes to the block beside the belt below; the rest continues.
+      // Only stacks of more than one item are split (:65); the full-stack assumption (Global Constraints) covers that.
       const node = addNode(ctx, {
         kind: 'tunnel', blockId: b.id, blocks: [b.pos], capacity: onBelt ? Infinity : 0, source: 'file', split: 'fixed',
         ...(onBelt ? {} : { reason: 'not on a belt' }),
@@ -645,14 +703,21 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     }
   }
 
-  // Depots with a press 2 above (DepotBehaviour.java:130): items leave the depot through the press.
+  // Depots with a press (or a not-followed processor) 2 above (DepotBehaviour.java:130).
   for (const b of flowBlocks) {
     if (classify(b.id) !== 'depot') continue;
-    const press = ctx.nodeAt.get(posKey(rel(b.pos, 'up', 2)));
-    if (press !== undefined && at(rel(b.pos, 'up', 2))?.id === PRESS) {
-      const depot = ctx.nodeAt.get(posKey(b.pos))!;
+    const top = rel(b.pos, 'up', 2);
+    const tb = at(top);
+    const depot = ctx.nodeAt.get(posKey(b.pos))!;
+    if (tb?.id === PRESS) {
+      const press = ctx.nodeAt.get(posKey(top))!;
       addEdge(ctx, depot, press);
       ctx.outHead.set(depot, press);
+    } else if (tb && BELT_PROCESSORS_NOT_FOLLOWED.has(tb.id)) {
+      // Any BeltProcessingBehaviour 2 above processes depot items (DepotBehaviour.java:130): a deployer/spout takes
+      // them over; what leaves the depot is fed by it.
+      ctx.continues.push({ node: depot, pos: top, id: tb.id });
+      ctx.outFedBy.set(depot, { pos: top, id: tb.id });
     }
   }
 
@@ -683,7 +748,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
         // (DepotBehaviour.java:174/186 tryExportingToBeltFunnel, DirectBeltInputBehaviour.java:114-133).
         // A not-followed block below (incomplete belt, item drain) → it feeds the funnel.
         const t = targetAt(ctx, below);
-        if (t.t === 'node' && ctx.nodes[t.node].kind === 'depot' && b.props.shape === 'pulling') addEdge(ctx, outputOf(ctx, t.node), node);
+        if (t.t === 'node' && ctx.nodes[t.node].kind === 'depot' && b.props.shape === 'pulling') takeFrom(ctx, t.node, node);
         else if (t.t === 'not_followed') ctx.feeds.push({ node, pos: below, id: t.id });
         insertIntoInventory(ctx, node, inv);
         break;
@@ -711,17 +776,17 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
   // Tunnel side outputs: the block beside the belt segment below, taking direct input from that side
   // (BeltTunnelInteractionHandler.java:74-87; BrassTunnelBlockEntity.addValidOutputsOf :521-563). No ejection sideways.
   for (const { from, b, dirs } of tunnelSideOutputs) {
-    for (const d of dirs) insertInto(ctx, from, rel(rel(b.pos, 'down'), d), d, false);
+    for (const d of dirs) insertInto(ctx, from, rel(rel(b.pos, 'down'), d), d, 'side');
   }
 
-  // Belts: walk segments in travel order (BeltInventory.tick, BeltInventory.java:80-233). Per segment: tunnel (flapped
-  // when an item enters the segment), processing 2 above (horizontal belts only, :153), belt funnels (:166).
-  // Processing moves the "head" (where later outputs take items from); a pulling funnel facing against the movement
-  // catches everything ("blocking", BeltFunnelInteractionHandler.java:38-52), so nothing passes it.
-  for (const { node, g, facing, rpm: r, info } of beltNodes) {
-    const positive = directionAwareSpeed(facing, r) > 0;
-    const segs = positive ? g.members : [...g.members].reverse();
-    const mv = info.movement;
+  // Belts: walk the ranges in travel order (BeltInventory.tick, BeltInventory.java:80-233). Each range ends at a segment
+  // with elements, handled in Create's per-segment order: tunnel (flapped when an item enters the segment),
+  // processing 2 above (horizontal belts only, :153), belt funnel (:166). A press moves the "head"; a pulling funnel
+  // facing against the movement catches everything ("blocking", BeltFunnelInteractionHandler.java:38-52), so nothing
+  // from upstream passes it; a not-followed processor (deployer/spout) takes the items over, so the next range is fed
+  // by it. Filters are ignored (item identity is not modelled): in game a filtered blocking funnel can jam the belt.
+  for (const { nodes, ranges, g, facing, positive, movement: mv, carries } of beltNodes) {
+    if (!carries) continue;
     const vec = DIR_VEC[facing];
     // BeltHelper.getPositionForOffset (BeltHelper.java:70-79): offset -1 / Length are one step along facing from the
     // first / last segment, at the same height as that segment.
@@ -729,47 +794,42 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     const last = g.members[g.members.length - 1].pos;
     const before = positive ? sub(first, vec) : add(last, vec);
     const next = positive ? add(last, vec) : sub(first, vec);
-    if (!info.carries) continue;
-    if (!inBounds(ctx, before)) addEdge(ctx, outsideNode(ctx, before, 'entry', ENTERS), node);
+    if (!inBounds(ctx, before)) addEdge(ctx, outsideNode(ctx, before, 'entry', ENTERS), nodes[0]);
 
-    let head = node;
-    let stopped = false;
-    for (const seg of segs) {
-      const up = rel(seg.pos, 'up');
-      const tk = posKey(up);
-      if (info.horizontal && tunnelEntry.has(tk)) {
-        addEdge(ctx, head, tunnelEntry.get(tk)!);
-        head = tunnelExit.get(tk)!;
-      }
-      if (info.horizontal) {
-        const top = rel(seg.pos, 'up', 2);
-        const tb = at(top);
-        if (tb?.id === PRESS && !basinProcessors.has(posKey(top))) {
-          const press = ctx.nodeAt.get(posKey(top))!;
-          addEdge(ctx, head, press);
-          head = press;
-        } else if (tb && BELT_PROCESSORS_NOT_FOLLOWED.has(tb.id)) {
-          ctx.continues.push({ node: head, pos: top, id: tb.id });
+    for (let k = 0; k < ranges.length; k++) {
+      let head = nodes[k];
+      let flowing = true;
+      let fedBy: { pos: Vec3; id: string } | undefined;
+      const seg = ranges[k][ranges[k].length - 1];
+      for (const el of segmentElements(ctx, seg, ctx.belts.get(posKey(seg.pos))!.horizontal, mv)) {
+        if (!flowing) break;
+        const n = ctx.nodeAt.get(posKey(el.pos));
+        switch (el.kind) {
+          case 'tunnel':
+            addEdge(ctx, head, tunnelEntry.get(posKey(el.pos))!);
+            head = tunnelExit.get(posKey(el.pos))!;
+            break;
+          case 'press':
+            addEdge(ctx, head, n!);
+            head = n!;
+            break;
+          case 'not_followed':
+            ctx.continues.push({ node: head, pos: el.pos, id: el.id });
+            fedBy = { pos: el.pos, id: el.id };
+            flowing = false;
+            break;
+          case 'funnel':
+            // powered: a blocking funnel jams the belt, a side funnel is skipped (BeltFunnelInteractionHandler.java:54-58)
+            if (!el.powered || el.blocking) addEdge(ctx, head, n!);
+            if (el.blocking) flowing = false;
+            break;
         }
       }
-      const fb = at(up);
-      if (fb && BELT_FUNNELS.has(fb.id)) {
-        // BeltFunnelInteractionHandler.checkForFunnels (BeltFunnelInteractionHandler.java:36-58)
-        const ff = fb.props.horizontal_facing;
-        const fnode = ctx.nodeAt.get(tk)!;
-        if (ff !== mv && fb.props.shape !== 'pushing') {
-          const blocking = ff === opposite(mv);
-          if (fb.props.powered === 'true') {
-            if (blocking) { addEdge(ctx, head, fnode); stopped = true; } // stuck in front of a paused funnel
-          } else {
-            addEdge(ctx, head, fnode);
-            if (blocking) stopped = true;
-          }
-        }
-      }
-      if (stopped) break;
+      if (k + 1 < ranges.length) {
+        if (flowing) addEdge(ctx, head, nodes[k + 1]);
+        else if (fedBy) ctx.feeds.push({ node: nodes[k + 1], pos: fedBy.pos, id: fedBy.id });
+      } else if (flowing) insertInto(ctx, head, next, mv, 'belt');
     }
-    if (!stopped) insertInto(ctx, head, next, mv, true);
   }
 
   // Saw facing up: output along getItemMovementVec (SawBlockEntity.java:333-337), first into a PULLING belt funnel above
@@ -785,7 +845,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
       addEdge(ctx, node, ctx.nodeAt.get(posKey(fb.pos))!);
       continue;
     }
-    insertInto(ctx, node, rel(b.pos, mv), mv, true);
+    insertInto(ctx, node, rel(b.pos, mv), mv, 'eject');
   }
 
   // Crushers: CrushingWheelControllerBlockEntity.tick output (CrushingWheelControllerBlockEntity.java:156-200): facing
@@ -796,8 +856,11 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     if (f === 'up') { addEdge(ctx, node, outsideNode(ctx, rel(c, 'up'), 'exit', EJECTED)); continue; }
     const nextPos = rel(rel(c, 'down'), f, isHorizontal(f) ? 1 : 0);
     const t = targetAt(ctx, nextPos);
-    if (t.t === 'node' && acceptsDirect(ctx, t.node, nextPos, f)) addEdge(ctx, node, t.node);
-    else if (t.t === 'not_followed') ctx.continues.push({ node, pos: nextPos, id: t.id });
+    if (t.t === 'node' && hasDirectInput(ctx, t.node, nextPos)) {
+      // DirectBeltInput present: insert if it accepts the side, else the output stays stuck (:163-170).
+      if (acceptsDirect(ctx, t.node, nextPos, f)) addEdge(ctx, node, t.node);
+      else ctx.nodes[node].reason ??= 'output blocked';
+    } else if (t.t === 'not_followed') ctx.continues.push({ node, pos: nextPos, id: t.id });
     else dropInto(ctx, node, rel(c, f), true);
   }
 
@@ -844,4 +907,35 @@ function nearest(v: Vec3): Direction {
   const i = ax[0] >= ax[1] && ax[0] >= ax[2] ? 0 : ax[1] >= ax[2] ? 1 : 2;
   const pos = v[i] > 0;
   return i === 0 ? (pos ? 'east' : 'west') : i === 1 ? (pos ? 'up' : 'down') : pos ? 'south' : 'north';
+}
+
+type SegmentElement =
+  | { kind: 'tunnel'; pos: Vec3 }
+  | { kind: 'press'; pos: Vec3 }
+  | { kind: 'not_followed'; pos: Vec3; id: string }
+  | { kind: 'funnel'; pos: Vec3; blocking: boolean; powered: boolean };
+
+/**
+ * Outputs, processors and tunnels on a belt segment, in Create's per-segment order (see the belt walk). Belt funnels
+ * facing the movement or shaped PUSHING are inputs, not elements (BeltFunnelInteractionHandler.java:39-42); a powered
+ * side funnel is skipped (:54-58).
+ */
+function segmentElements(ctx: FlowBuildCtx, seg: BlockInstance, horizontal: boolean, mv: Direction): SegmentElement[] {
+  const out: SegmentElement[] = [];
+  const up = rel(seg.pos, 'up');
+  const ub = ctx.byPos.get(posKey(up));
+  if (horizontal && ub && (ub.id === ANDESITE_TUNNEL || ub.id === BRASS_TUNNEL)) out.push({ kind: 'tunnel', pos: up });
+  if (horizontal) {
+    const top = rel(seg.pos, 'up', 2);
+    const tb = ctx.byPos.get(posKey(top));
+    if (tb?.id === PRESS) out.push({ kind: 'press', pos: top });
+    else if (tb && BELT_PROCESSORS_NOT_FOLLOWED.has(tb.id)) out.push({ kind: 'not_followed', pos: top, id: tb.id });
+  }
+  if (ub && BELT_FUNNELS.has(ub.id)) {
+    const ff = ub.props.horizontal_facing;
+    const blocking = ff === opposite(mv);
+    const powered = ub.props.powered === 'true';
+    if (ff !== mv && ub.props.shape !== 'pushing' && (!powered || blocking)) out.push({ kind: 'funnel', pos: up, blocking, powered });
+  }
+  return out;
 }
