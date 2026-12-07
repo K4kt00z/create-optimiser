@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildStructureNbt, type StructureSpec } from '../helpers/structure';
 import type { NetworkReport, Vec3 } from '../../src/engine/types';
+import type { Category } from '../../src/engine/improve/types';
 
 type Block = StructureSpec['blocks'][number];
 
@@ -24,6 +25,8 @@ export interface FixtureExpectation {
   materials?: { id: string; count: number }[];
   /** conflict kinds that must be present */
   conflictKinds?: string[];
+  /** v2: suggestions `runSuggestions` must yield, per category (categories not listed: none). */
+  suggestions?: { category: Category; count: number }[];
 }
 
 export interface Fixture { name: string; spec: StructureSpec; expected: FixtureExpectation }
@@ -38,6 +41,11 @@ const gearbox = (pos: Vec3, axis: string): Block => ({ pos, id: 'create:gearbox'
 const motor = (pos: Vec3, facing: string, rpm: number): Block =>
   ({ pos, id: 'create:creative_motor', props: { facing }, nbt: { ScrollValue: rpm } });
 const press = (pos: Vec3, facing = 'east'): Block => ({ pos, id: 'create:mechanical_press', props: { horizontal_facing: facing } });
+const brassShaft = (pos: Vec3, axis: string): Block => ({ pos, id: 'create:brass_encased_shaft', props: { axis } });
+const wheel = (pos: Vec3, flow: number): Block =>
+  ({ pos, id: 'create:water_wheel', props: { facing: 'east' }, nbt: { FlowScore: flow } });
+const controller = (pos: Vec3, rpm: number): Block =>
+  ({ pos, id: 'create:rotation_speed_controller', props: { horizontal_axis: 'x' }, nbt: { ScrollValue: rpm } });
 
 /** Belt running along +x (horizontal_facing east → rotation axis z), all segments pointing at the first one. */
 function beltX(start: Vec3, length: number): Block[] {
@@ -162,6 +170,121 @@ export const fixtures: Fixture[] = [
     name: 'no_kinetics',
     spec: { size: [3, 1, 3], blocks: stoneFloor },
     expected: { networks: [], machines: [], materials: [{ id: 'minecraft:stone', count: 9 }], unknownBlocks: [] },
+  },
+  // ---- v2 (improve) fixtures ----
+  {
+    name: 'controller_headroom',
+    // 4 small water wheels (FlowScore 1: 1024 SU) → shaft → speed controller 16 → large cog → small cog (×2) → 2 presses
+    spec: {
+      size: [7, 3, 3],
+      blocks: [
+        wheel([0, 0, 0], 1), wheel([1, 0, 0], 1), wheel([2, 0, 0], 1), wheel([3, 0, 0], 1),
+        shaft([4, 0, 0], 'x'), controller([5, 0, 0], 16), large([5, 1, 0], 'z'), cog([6, 2, 0], 'z'),
+        press([6, 2, 1], 'south'), press([6, 2, 2], 'south'),
+      ],
+    },
+    expected: {
+      assumptions: [],
+      machines: [
+        { pos: [6, 2, 1], id: 'create:mechanical_press', speed: 32 },
+        { pos: [6, 2, 2], id: 'create:mechanical_press', speed: 32 },
+      ],
+      suggestions: [{ category: 'speed', count: 1 }],
+    },
+  },
+  {
+    name: 'brass_casings',
+    // creative motor 256 → 2 brass-encased shafts → press (motor already at the cap: no speed suggestion)
+    spec: {
+      size: [4, 1, 1],
+      blocks: [motor([0, 0, 0], 'east', 256), brassShaft([1, 0, 0], 'x'), brassShaft([2, 0, 0], 'x'), press([3, 0, 0])],
+    },
+    expected: {
+      networks: [{ status: 'ok', overstressed: false }],
+      machines: [{ pos: [3, 0, 0], id: 'create:mechanical_press', speed: 256 }],
+      suggestions: [{ category: 'cost', count: 1 }],
+    },
+  },
+  {
+    name: 'gearbox_straight',
+    // creative motor 64 → shaft → gearbox (straight through on x) → shaft → press; on z = 1 so the gearbox's side
+    // faces and the press's far shaft face stay inside the structure (a face leaving it could drive something outside,
+    // and the swap is not offered)
+    spec: {
+      size: [6, 1, 3],
+      blocks: [motor([0, 0, 1], 'east', 64), shaft([1, 0, 1], 'x'), gearbox([2, 0, 1], 'y'), shaft([3, 0, 1], 'x'), press([4, 0, 1])],
+    },
+    expected: {
+      networks: [{ status: 'ok', overstressed: false }],
+      machines: [{ pos: [4, 0, 1], id: 'create:mechanical_press', speed: 64 }],
+      suggestions: [{ category: 'cost', count: 1 }, { category: 'size', count: 1 }, { category: 'speed', count: 1 }],
+    },
+  },
+  {
+    name: 'gearbox_to_belt',
+    // creative motor 64 → shaft → gearbox (straight through on z) → shaft → 2-long belt: the swap would reverse the belt.
+    // Padded so no shaft face (gearbox sides, belt pulleys) leaves the structure, else the swap is not even offered.
+    spec: {
+      size: [4, 1, 6],
+      blocks: [
+        motor([1, 0, 0], 'south', 64), shaft([1, 0, 1], 'z'), gearbox([1, 0, 2], 'y'), shaft([1, 0, 3], 'z'), ...beltX([1, 0, 4], 2),
+      ],
+    },
+    expected: {
+      networks: [{ status: 'ok', overstressed: false }],
+      machines: [],
+      suggestions: [{ category: 'size', count: 1 }, { category: 'speed', count: 1 }],
+    },
+  },
+  {
+    name: 'dangling_shafts',
+    // creative motor 256 → gearbox → press; a 2-shaft spur leaves the gearbox southwards and ends at a stone block
+    spec: {
+      size: [3, 1, 4],
+      blocks: [
+        motor([0, 0, 0], 'east', 256), gearbox([1, 0, 0], 'y'), press([2, 0, 0]),
+        shaft([1, 0, 1], 'z'), shaft([1, 0, 2], 'z'), { pos: [1, 0, 3], id: 'minecraft:stone' },
+      ],
+    },
+    expected: {
+      networks: [{ status: 'ok', overstressed: false }],
+      machines: [{ pos: [2, 0, 0], id: 'create:mechanical_press', speed: 256 }],
+      suggestions: [{ category: 'tidy', count: 1 }],
+    },
+  },
+  {
+    name: 'padded_with_entity',
+    // creative motor 256 → brass-encased shaft → press at y=1, x=1..3: one empty layer at x=0 and one at y=0;
+    // an armor stand stands inside the used area
+    spec: {
+      size: [4, 2, 1],
+      blocks: [motor([1, 1, 0], 'east', 256), brassShaft([2, 1, 0], 'x'), press([3, 1, 0])],
+      entities: [{ pos: [2.5, 1, 0.5], blockPos: [2, 1, 0], nbt: { id: 'minecraft:armor_stand' } }],
+    },
+    expected: {
+      networks: [{ status: 'ok', overstressed: false }],
+      machines: [{ pos: [3, 1, 0], id: 'create:mechanical_press', speed: 256 }],
+      suggestions: [{ category: 'cost', count: 1 }, { category: 'size', count: 1 }],
+    },
+  },
+  {
+    name: 'motor_and_controller',
+    // creative motor 16 → gearbox (press on its south face) → speed controller 16 → large cog → small cog (×2) → press.
+    // Both the motor and the controller can be raised; they share one stress pool.
+    spec: {
+      size: [4, 3, 2],
+      blocks: [
+        motor([0, 0, 0], 'east', 16), gearbox([1, 0, 0], 'y'), press([1, 0, 1], 'south'), controller([2, 0, 0], 16),
+        large([2, 1, 0], 'z'), cog([3, 2, 0], 'z'), press([3, 2, 1], 'south'),
+      ],
+    },
+    expected: {
+      machines: [
+        { pos: [1, 0, 1], id: 'create:mechanical_press', speed: 16 },
+        { pos: [3, 2, 1], id: 'create:mechanical_press', speed: 32 },
+      ],
+      suggestions: [{ category: 'speed', count: 2 }],
+    },
   },
 ];
 

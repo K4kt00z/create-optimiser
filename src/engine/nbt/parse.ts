@@ -12,7 +12,8 @@ export class SchematicError extends Error {
   }
 }
 
-const IGNORED = new Set([
+/** Block ids the parser leaves out of `Schematic.blocks` (air and structure void). */
+export const IGNORED = new Set([
   'minecraft:air',
   'minecraft:cave_air',
   'minecraft:void_air',
@@ -96,6 +97,16 @@ export async function parseSchematic(bytes: Uint8Array): Promise<Schematic> {
 
   const schematic: Schematic = { size, blocks: out };
   if (skipped > 0) schematic.skipped = skipped;
+  // Entity positions only; malformed entries are skipped silently (entity data is not analysed). A missing blockPos is
+  // floor(pos) and a missing pos is blockPos, so every entity a trim of the raw file checks is in the model too.
+  const entities: NonNullable<Schematic['entities']> = [];
+  for (const e of Array.isArray(root.entities) ? root.entities : []) {
+    if (!isObj(e)) continue;
+    const pos = vec3(e.pos);
+    const blockPos = vec3(e.blockPos) ?? (pos && (pos.map(Math.floor) as Vec3));
+    if (blockPos) entities.push({ pos: pos ?? [...blockPos], blockPos });
+  }
+  if (entities.length > 0) schematic.entities = entities;
   if (typeof toPlain(root.DataVersion) === 'number') schematic.dataVersion = toPlain(root.DataVersion) as number;
   return schematic;
 }

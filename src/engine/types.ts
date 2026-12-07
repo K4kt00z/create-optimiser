@@ -17,6 +17,8 @@ export interface Schematic {
   dataVersion?: number;
   /** Block entries the parser dropped because they were malformed (bad pos, state outside the palette). */
   skipped?: number;
+  /** Entity positions only (absent when the file has none); not used by the analysis, kept for edits such as trim. */
+  entities?: { pos: [number, number, number]; blockPos: Vec3 }[];
 }
 
 export interface Warning {

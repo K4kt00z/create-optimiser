@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, select } from './state.svelte';
+  import { improve } from './improve.svelte';
   import type { ViewMode, ViewerBlock, ViewerScene } from './viewer/scene';
   import { posKey, type BlockReport } from '../engine/types';
 
@@ -65,6 +66,10 @@
 
   $effect(() => {
     scene?.setSelected(app.selected);
+  });
+
+  $effect(() => {
+    scene?.setHighlight(improve.highlight);
   });
 </script>
 
