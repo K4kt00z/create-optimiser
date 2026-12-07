@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { runSuggestions, combine, alsoLines, type SuggestEvent, type Suggestion } from '../../../src/engine/improve/suggest';
+import { runSuggestions, combine, alsoLines, COMBINE_REASON, type SuggestEvent, type Suggestion } from '../../../src/engine/improve/suggest';
 import { handleMessage, type WorkerReply } from '../../../src/engine/improve/worker';
 import { analyze } from '../../../src/engine/analyze';
 import { applyEdits } from '../../../src/engine/improve/edits';
@@ -10,6 +10,7 @@ import { parseSchematic } from '../../../src/engine/nbt/parse';
 import { posKey, type BlockInstance, type Schematic, type Vec3 } from '../../../src/engine/types';
 import type { Category } from '../../../src/engine/improve/types';
 import { fixtures, FIXTURE_DIR } from '../../fixtures-src/fixtures';
+import { buildStructureNbt, type StructureSpec } from '../../helpers/structure';
 
 const bytesOf = (name: string) => new Uint8Array(readFileSync(resolve(FIXTURE_DIR, `${name}.nbt`)));
 const load = (name: string) => parseSchematic(bytesOf(name));
@@ -158,6 +159,50 @@ describe('alsoLines', () => {
 });
 
 describe('combine', () => {
+  /** motor → gearbox → press on z = 1, and a dead-end brass-encased shaft spur off the gearbox */
+  const deadBrass = (): StructureSpec => ({ size: [4, 1, 4], blocks: [
+    { pos: [0, 0, 1], id: 'create:creative_motor', props: { facing: 'east' }, nbt: { ScrollValue: 16 } },
+    { pos: [1, 0, 1], id: 'create:gearbox', props: { axis: 'y' } },
+    { pos: [2, 0, 1], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } },
+    { pos: [1, 0, 2], id: 'create:brass_encased_shaft', props: { axis: 'z' } },
+  ] });
+
+  it('casing swap + unused removal of the same block: the removal wins, and the download has the block removed', async () => {
+    const bytes = await buildStructureNbt(deadBrass());
+    const s = await parseSchematic(bytes);
+    const { suggestions } = await collect(s);
+    const casing = suggestions.find((x) => x.key === 'casing:create:brass_encased_shaft')!;
+    const unused = suggestions.find((x) => x.category === 'tidy')!;
+    expect(casing).toBeDefined();
+    expect(unused.blocks).toEqual([[1, 0, 2]]);
+    for (const chosen of [[casing, unused], [unused, casing]]) {
+      const res = combine(s, undefined, chosen);
+      expect(res.reasons).toEqual([]);
+      expect(res.ok).toBe(true);
+      expect(res.edits).toEqual([{ kind: 'remove-block', pos: [1, 0, 2] }]);
+      expect(res.effect.materials).toEqual([{ id: 'create:brass_encased_shaft', delta: -1 }]);
+      const re = await parseSchematic(await writeRaw(applyRawEdits(await readRaw(bytes), res.edits)));
+      expect(re.blocks.map((b) => posKey(b.pos)).sort()).toEqual(['0,0,1', '1,0,1', '2,0,1']);
+    }
+  });
+
+  it('an internal failure reads "These changes can\'t be combined", not the raw error', async () => {
+    const s = await parseSchematic(await buildStructureNbt(deadBrass()));
+    const { suggestions } = await collect(s);
+    const bogus: Suggestion = { ...suggestions[0], key: 'bogus', edits: [{ kind: 'set-nbt-int', pos: [3, 0, 3], tag: 'X', value: 1 }] };
+    const res = combine(s, undefined, [suggestions[0], bogus]);
+    expect(res.ok).toBe(false);
+    expect(res.reasons).toEqual([COMBINE_REASON]);
+    expect(COMBINE_REASON).toBe("These changes can't be combined");
+    expect(res.involved.sort()).toEqual([suggestions[0].key, 'bogus'].sort());
+  });
+
+  it('reuses a before-report when given one (same result as analysing again)', async () => {
+    const s = await load('controller_headroom');
+    const { suggestions } = await collect(s);
+    expect(combine(s, undefined, suggestions, analyze(s))).toEqual(combine(s, undefined, suggestions));
+  });
+
   it('casing + trim on padded_with_entity is ok and the written file re-analyses to the combined effect', async () => {
     const bytes = bytesOf('padded_with_entity');
     const s = await parseSchematic(bytes);

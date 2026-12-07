@@ -33,6 +33,8 @@ export interface CombinedResult {
 
 export const EXCLUSIVE_REASON = 'pick only one speed change per network';
 export const FILL_REASON = 'uses more stress than allowed';
+/** Shown instead of an internal error (the merged edits could not be applied). */
+export const COMBINE_REASON = "These changes can't be combined";
 /** Tolerance for the fill-limit comparison (spec). */
 const FILL_TOL = 1e-6;
 
@@ -89,12 +91,24 @@ const ORDER: Record<Edit['kind'], number> = { 'remove-block': 0, 'set-block': 1,
 /**
  * Verifies the chosen suggestions together: edits in the order removals, swaps, settings, trim last (stable within a
  * kind), merged options, and the stress fill limit (100%, 90% when assumed) on every network of every stress pool a
- * chosen speed/fix suggestion touches. Two chosen suggestions with the same `exclusiveGroup` are refused without
- * analysing.
+ * chosen speed/fix suggestion touches. A block one suggestion removes is removed once, and other suggestions' swaps
+ * and settings on it are dropped (the removal wins). Two chosen suggestions with the same `exclusiveGroup` are refused
+ * without analysing. Edits that still cannot be applied give `COMBINE_REASON`. `beforeReport`, when given, must be
+ * `analyze(s, o)` (the UI's current report); it saves analysing `s` again.
  */
-export function combine(s: Schematic, o: Overrides | undefined, chosen: Suggestion[]): CombinedResult {
-  const edits = chosen.flatMap((c) => c.edits).map((e, i) => ({ e, i }))
+export function combine(s: Schematic, o: Overrides | undefined, chosen: Suggestion[], beforeReport?: AnalysisReport): CombinedResult {
+  const sorted = chosen.flatMap((c) => c.edits).map((e, i) => ({ e, i }))
     .sort((a, b) => ORDER[a.e.kind] - ORDER[b.e.kind] || a.i - b.i).map(({ e }) => e);
+  // Removals come first and trims last, so every non-trim position is in before coordinates.
+  const removed = new Set<string>();
+  const edits = sorted.filter((e) => {
+    if (e.kind === 'trim') return true;
+    const k = posKey(e.pos);
+    if (e.kind !== 'remove-block') return !removed.has(k);
+    if (removed.has(k)) return false;
+    removed.add(k);
+    return true;
+  });
 
   const byGroup = new Map<string, string[]>();
   for (const c of chosen) if (c.exclusiveGroup) byGroup.set(c.exclusiveGroup, [...(byGroup.get(c.exclusiveGroup) ?? []), c.key]);
@@ -110,8 +124,11 @@ export function combine(s: Schematic, o: Overrides | undefined, chosen: Suggesti
   for (const e of edits) if (e.kind === 'trim') for (let i = 0; i < 3; i++) offset[i] += e.offset[i];
   if (edits.some((e) => e.kind === 'trim')) opts.trimOffset = offset;
 
-  const report = analyze(s, o);
+  const report = beforeReport ?? analyze(s, o);
   const res = verify(s, report, edits, o, opts);
+  if (res.editError !== undefined) {
+    return { ok: false, reasons: [COMBINE_REASON], involved: chosen.map((c) => c.key), effect: emptyEffect(), edits };
+  }
   const reasons = [...res.reasons];
   const toBefore = (p: Vec3) => posKey([p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]]);
 

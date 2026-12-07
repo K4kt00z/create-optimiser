@@ -148,7 +148,7 @@ function indexBy<T>(items: T[], key: (t: T) => string): Map<string, T> {
  * Applies `edits` to `before`, re-analyses, and checks the safety rules. All matching is by position: after-positions
  * are mapped back by `opts.trimOffset` (default: the sum of the edits' trim offsets). Reasons are listed in rule order,
  * once per rule (once per block id for "reverses <id>"). If the edits cannot be applied, the error message is the
- * only reason and `after` is `beforeReport`.
+ * only reason (and `editError`) and `after` is `beforeReport`.
  */
 export function verify(
   before: Schematic, beforeReport: AnalysisReport, edits: Edit[], overrides: Overrides | undefined, opts: VerifyOptions = {},
@@ -157,7 +157,8 @@ export function verify(
   try {
     afterSchematic = applyEdits(before, edits);
   } catch (e) {
-    return { ok: false, reasons: [e instanceof Error ? e.message : String(e)], effect: emptyEffect(), after: beforeReport };
+    const message = e instanceof Error ? e.message : String(e);
+    return { ok: false, reasons: [message], effect: emptyEffect(), after: beforeReport, editError: message };
   }
   const after = analyze(afterSchematic, overrides);
 

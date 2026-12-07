@@ -1,7 +1,7 @@
-import { combine, type CombinedResult, type Rejection, type Suggestion } from '../engine/improve/suggest';
+import { combine, COMBINE_REASON, type CombinedResult, type Rejection, type Suggestion } from '../engine/improve/suggest';
 import { applyRawEdits, readRaw, writeRaw } from '../engine/improve/rawfile';
 import type { RunMessage, WorkerReply } from '../engine/improve/worker';
-import { posKey } from '../engine/types';
+import { posKey, type AnalysisReport } from '../engine/types';
 import { app } from './state.svelte';
 
 export interface ImproveState {
@@ -126,9 +126,11 @@ function recombine() {
     return;
   }
   try {
-    combined = combine(s, $state.snapshot(app.overrides), picked);
-  } catch (e) {
-    combined = { ok: false, reasons: [e instanceof Error ? e.message : String(e)], involved: picked.map((x) => x.key), effect: { machines: [], networks: [], materials: [], alsoFaster: [], alsoSlower: [] }, edits: [] };
+    // app.report is analyze(app.schematic, app.overrides): reuse it rather than analysing the build again
+    const report = app.report ? ($state.snapshot(app.report) as AnalysisReport) : undefined;
+    combined = combine(s, $state.snapshot(app.overrides), picked, report);
+  } catch {
+    combined = { ok: false, reasons: [COMBINE_REASON], involved: picked.map((x) => x.key), effect: { machines: [], networks: [], materials: [], alsoFaster: [], alsoSlower: [] }, edits: [] };
   }
 }
 

@@ -41,7 +41,11 @@ export interface VerifyOptions {
   trimOffset?: Vec3;
 }
 
-export interface VerifyResult { ok: boolean; reasons: string[]; effect: Effect; after: AnalysisReport }
+export interface VerifyResult {
+  ok: boolean; reasons: string[]; effect: Effect; after: AnalysisReport;
+  /** set when the edits could not be applied (the message is also the only reason) */
+  editError?: string;
+}
 
 export type Category = 'speed' | 'fix' | 'cost' | 'tidy' | 'size';
 
