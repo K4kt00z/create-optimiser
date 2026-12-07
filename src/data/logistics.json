@@ -1,0 +1,172 @@
+[
+  {
+    "id": "create:belt",
+    "kind": "belt",
+    "ref": "content/kinetics/belt/BeltBlock.java"
+  },
+  {
+    "id": "create:depot",
+    "kind": "depot",
+    "ref": "content/logistics/depot/DepotBlock.java"
+  },
+  {
+    "id": "create:andesite_funnel",
+    "kind": "funnel",
+    "ref": "content/logistics/funnel/FunnelBlock.java"
+  },
+  {
+    "id": "create:andesite_belt_funnel",
+    "kind": "funnel",
+    "ref": "content/logistics/funnel/BeltFunnelBlock.java"
+  },
+  {
+    "id": "create:brass_funnel",
+    "kind": "funnel",
+    "ref": "content/logistics/funnel/FunnelBlock.java"
+  },
+  {
+    "id": "create:brass_belt_funnel",
+    "kind": "funnel",
+    "ref": "content/logistics/funnel/BeltFunnelBlock.java"
+  },
+  {
+    "id": "create:andesite_tunnel",
+    "kind": "tunnel",
+    "ref": "content/logistics/tunnel/BeltTunnelBlock.java"
+  },
+  {
+    "id": "create:brass_tunnel",
+    "kind": "tunnel",
+    "ref": "content/logistics/tunnel/BrassTunnelBlock.java"
+  },
+  {
+    "id": "create:chute",
+    "kind": "chute",
+    "ref": "content/logistics/chute/ChuteBlock.java"
+  },
+  {
+    "id": "create:smart_chute",
+    "kind": "chute",
+    "ref": "content/logistics/chute/SmartChuteBlock.java"
+  },
+  {
+    "id": "create:mechanical_arm",
+    "kind": "arm",
+    "ref": "content/kinetics/mechanicalArm/ArmBlock.java"
+  },
+  {
+    "id": "create:basin",
+    "kind": "basin",
+    "ref": "content/processing/basin/BasinBlock.java"
+  },
+  {
+    "id": "minecraft:chest",
+    "kind": "storage",
+    "ref": "vanilla"
+  },
+  {
+    "id": "minecraft:trapped_chest",
+    "kind": "storage",
+    "ref": "vanilla"
+  },
+  {
+    "id": "minecraft:barrel",
+    "kind": "storage",
+    "ref": "vanilla"
+  },
+  {
+    "id": "create:item_vault",
+    "kind": "storage",
+    "ref": "content/logistics/vault/ItemVaultBlock.java"
+  },
+  {
+    "id": "create:packager",
+    "kind": "not_followed",
+    "ref": "content/logistics/packager/PackagerBlock.java"
+  },
+  {
+    "id": "create:repackager",
+    "kind": "not_followed",
+    "ref": "content/logistics/packager/repackager/RepackagerBlock.java"
+  },
+  {
+    "id": "create:stock_link",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagerLink/PackagerLinkBlock.java"
+  },
+  {
+    "id": "create:stock_ticker",
+    "kind": "not_followed",
+    "ref": "content/logistics/stockTicker/StockTickerBlock.java"
+  },
+  {
+    "id": "create:package_frogport",
+    "kind": "not_followed",
+    "ref": "content/logistics/packagePort/frogport/FrogportBlock.java"
+  },
+  {
+    "id": "create:redstone_requester",
+    "kind": "not_followed",
+    "ref": "content/logistics/redstoneRequester/RedstoneRequesterBlock.java"
+  },
+  {
+    "id": "create:chain_conveyor",
+    "kind": "not_followed",
+    "ref": "content/kinetics/chainConveyor/ChainConveyorBlock.java"
+  },
+  {
+    "id": "create:weighted_ejector",
+    "kind": "not_followed",
+    "ref": "content/logistics/depot/EjectorBlock.java"
+  },
+  {
+    "id": "create:deployer",
+    "kind": "not_followed",
+    "ref": "content/kinetics/deployer/DeployerBlock.java"
+  },
+  {
+    "id": "create:track",
+    "kind": "not_followed",
+    "ref": "content/trains/track/TrackBlock.java"
+  },
+  {
+    "id": "create:track_station",
+    "kind": "not_followed",
+    "ref": "content/trains/station/StationBlock.java"
+  },
+  {
+    "id": "create:track_signal",
+    "kind": "not_followed",
+    "ref": "content/trains/signal/SignalBlock.java"
+  },
+  {
+    "id": "create:item_drain",
+    "kind": "not_followed",
+    "ref": "content/fluids/drain/ItemDrainBlock.java"
+  },
+  {
+    "id": "create:spout",
+    "kind": "not_followed",
+    "ref": "content/fluids/spout/SpoutBlock.java"
+  },
+  {
+    "id": "create:mechanical_drill",
+    "kind": "not_followed",
+    "ref": "content/kinetics/drill/DrillBlock.java"
+  },
+  {
+    "id": "create:mechanical_harvester",
+    "kind": "not_followed",
+    "ref": "content/contraptions/actors/harvester/HarvesterBlock.java"
+  },
+  {
+    "id": "minecraft:hopper",
+    "kind": "not_followed",
+    "ref": "vanilla"
+  },
+  {
+    "id": "minecraft:dropper",
+    "kind": "not_followed",
+    "ref": "vanilla"
+  }
+]
