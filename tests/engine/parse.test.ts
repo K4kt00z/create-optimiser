@@ -137,7 +137,19 @@ describe('parseSchematic entities', () => {
       entities: [{ pos: [0.5, 0.5] }, { blockPos: [0, 0, 0].map((n) => new Int32(n)) }, { pos: [0.5, 0, 0.5], blockPos: [0, 0, 0].map((n) => new Int32(n)) }],
     };
     const s = await parseSchematic(await write(root, { rootName: '', compression: 'gzip' }));
-    expect(s.entities).toEqual([{ pos: [0.5, 0, 0.5], blockPos: [0, 0, 0] }]);
+    // the blockPos-only entity is kept (pos falls back to blockPos): a trim of the raw file checks it too
+    expect(s.entities).toEqual([{ pos: [0, 0, 0], blockPos: [0, 0, 0] }, { pos: [0.5, 0, 0.5], blockPos: [0, 0, 0] }]);
     expect(s.skipped).toBeUndefined();
+  });
+
+  it('an entity with only pos gets blockPos = floor(pos)', async () => {
+    const root = {
+      size: [3, 1, 1].map((n) => new Int32(n)),
+      palette: [{ Name: 'minecraft:stone' }],
+      blocks: [{ pos: [0, 0, 0].map((n) => new Int32(n)), state: new Int32(0) }],
+      entities: [{ pos: [2.5, 0.2, 0.75] }],
+    };
+    const s = await parseSchematic(await write(root, { rootName: '', compression: 'gzip' }));
+    expect(s.entities).toEqual([{ pos: [2.5, 0.2, 0.75], blockPos: [2, 0, 0] }]);
   });
 });

@@ -3,6 +3,9 @@ import { trimCheck } from '../../../src/engine/improve/checks/trim';
 import { analyze } from '../../../src/engine/analyze';
 import { applyEdits } from '../../../src/engine/improve/edits';
 import { verify } from '../../../src/engine/improve/verify';
+import { readRaw, applyRawEdits, writeRaw } from '../../../src/engine/improve/rawfile';
+import { parseSchematic } from '../../../src/engine/nbt/parse';
+import { write, Int32 } from 'nbtify';
 import type { Schematic, Vec3 } from '../../../src/engine/types';
 
 const build = (size: Vec3, o: Vec3 = [0, 0, 0], entities?: Schematic['entities']): Schematic => {
@@ -66,5 +69,49 @@ describe('trimCheck', () => {
   it('no padding gives none', () => {
     const s = build([4, 1, 1]);
     expect(trimCheck(s, analyze(s))).toEqual([]);
+  });
+
+  it('one empty layer reads "1 empty layer"', () => {
+    const s = build([5, 1, 1]);
+    expect(trimCheck(s, analyze(s))[0].title).toBe('Trim 1 empty layer (5×1×1 → 4×1×1)');
+  });
+
+  it('refuses when the parser skipped malformed block entries (the raw trim could not place them)', () => {
+    const s = { ...build([6, 2, 1]), skipped: 1 };
+    expect(trimCheck(s, analyze(s))).toEqual([]);
+  });
+
+  /** the build's blocks as a raw structure in a 6×2×1 box, plus extra raw block / entity entries */
+  async function rawFile(extraBlocks: Record<string, unknown>[], entities: Record<string, unknown>[]) {
+    const s = build([6, 2, 1]);
+    const palette = s.blocks.map((b) => ({ Name: b.id, Properties: b.props }));
+    const i32 = (v: number[]) => v.map((n) => new Int32(n));
+    return write({
+      size: i32([6, 2, 1]),
+      palette,
+      blocks: [...s.blocks.map((b, i) => ({ pos: i32(b.pos), state: new Int32(i), ...(b.nbt ? { nbt: { ScrollValue: new Int32(16) } } : {}) })), ...extraBlocks],
+      entities,
+    }, { rootName: '', compression: 'gzip' });
+  }
+  const offerAndApply = async (bytes: Uint8Array) => {
+    const s = await parseSchematic(bytes);
+    const c = trimCheck(s, analyze(s));
+    for (const x of c) await writeRaw(applyRawEdits(await readRaw(bytes), x.edits)); // must not throw
+    return c;
+  };
+
+  it('a raw entry with a state outside the palette in the padding: no candidate, and nothing throws', async () => {
+    const bad = { pos: [5, 1, 0].map((n) => new Int32(n)), state: new Int32(99) };
+    expect(await offerAndApply(await rawFile([bad], []))).toEqual([]);
+  });
+
+  it('an entity with only pos keeps its layer (blockPos from floor(pos)), so the raw trim does not throw', async () => {
+    const c = await offerAndApply(await rawFile([], [{ pos: [4.5, 0, 0.5], nbt: { id: 'minecraft:armor_stand' } }]));
+    expect(c.map((x) => x.edits)).toEqual([[{ kind: 'trim', offset: [0, 0, 0], size: [5, 1, 1] }]]);
+  });
+
+  it('an entity with only blockPos keeps its layer, so the raw trim does not throw', async () => {
+    const c = await offerAndApply(await rawFile([], [{ blockPos: [4, 0, 0].map((n) => new Int32(n)), nbt: { id: 'minecraft:armor_stand' } }]));
+    expect(c.map((x) => x.edits)).toEqual([[{ kind: 'trim', offset: [0, 0, 0], size: [5, 1, 1] }]]);
   });
 });

@@ -3,8 +3,12 @@ import type { Vec3 } from '../../types';
 
 const fmt = (v: Vec3) => v.join('×');
 
-/** Shrinks the structure to the bounding box of its blocks and entity block positions. */
+/**
+ * Shrinks the structure to the bounding box of its blocks and entity block positions. Refused when the parser skipped
+ * malformed block entries: their positions are unknown here, and the raw trim would refuse to drop them.
+ */
 export const trimCheck: Check = (s) => {
+  if (s.skipped) return [];
   const occupied: Vec3[] = [...s.blocks.map((b) => b.pos), ...(s.entities ?? []).map((e) => e.blockPos)];
   if (!occupied.length) return [];
   const min: Vec3 = [Infinity, Infinity, Infinity];
@@ -24,7 +28,7 @@ export const trimCheck: Check = (s) => {
   const out: Candidate = {
     key: 'trim',
     category: 'size',
-    title: `Trim ${layers} empty layers (${fmt(s.size)} → ${fmt(size)})`,
+    title: `Trim ${layers} empty ${layers === 1 ? 'layer' : 'layers'} (${fmt(s.size)} → ${fmt(size)})`,
     detail: `Placement point moves by ${offset.join(', ')}.`,
     edits: [{ kind: 'trim', offset, size }],
     blocks: [],
