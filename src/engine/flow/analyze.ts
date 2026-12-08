@@ -1,3 +1,4 @@
+import type { Direction } from '../kinetics/faces';
 import type { AnalysisReport, Schematic, Vec3, Warning } from '../types';
 import { buildFlowGraph } from './graph';
 import { solveFlow, type Limit, type LineResult } from './solve';
@@ -60,6 +61,8 @@ export interface FlowReport {
    * bound counts on not-followed feeds (FlowLine.ifFedFully).
    */
   blockRates: { pos: Vec3; line: number; itemsPerMin: number; ifFedFully?: true }[];
+  /** One per moving belt range of a line, at its middle segment: the direction items travel (for the 3D view). */
+  arrows: { pos: Vec3; dir: Direction; line: number }[];
   warnings: Warning[];
 }
 
@@ -75,6 +78,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
   const g = buildFlowGraph(s, report);
   const results = solveFlow(g);
   const blockRates: FlowReport['blockRates'] = [];
+  const arrows: FlowReport['arrows'] = [];
   const lines = results.map((r): FlowLine => {
     const { supplies, followed, ...rest } = r;
     const carry = r.atMost === null || r.atMost === 0 ? new Set<number>() : carriers(g, r);
@@ -109,6 +113,10 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
     }
     if (r.fedFrom) line.fedFrom = { ...r.fedFrom, atMost: roundRate(r.fedFrom.atMost) };
     else delete line.fedFrom;
+    for (const i of r.nodes) {
+      const n = g.nodes[i];
+      if (n.kind === 'belt' && n.dir) arrows.push({ pos: n.blocks[Math.floor(n.blocks.length / 2)], dir: n.dir, line: r.id });
+    }
     if (r.atMost !== null) {
       for (const i of r.nodes) {
         const n = g.nodes[i];
@@ -120,7 +128,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
     }
     return line;
   });
-  return { lines, blockRates, warnings: g.warnings };
+  return { lines, blockRates, arrows, warnings: g.warnings };
 }
 
 const roundLimit = <T extends { combined: number }>(l: T): T => ({ ...l, combined: roundRate(l.combined) });

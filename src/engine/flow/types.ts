@@ -1,3 +1,4 @@
+import type { Direction } from '../kinetics/faces';
 import type { Vec3, Warning } from '../types';
 
 export type FlowKind = 'belt' | 'depot' | 'funnel' | 'tunnel' | 'chute' | 'arm' | 'machine' | 'basin' | 'storage' | 'outside' | 'not_followed';
@@ -19,6 +20,8 @@ export interface FlowNode {
    * node's flow. Absent: every output gets an equal share.
    */
   parts?: { out: number[]; cont: number[] };
+  /** belt ranges that carry items: the direction items travel (horizontal part for a sloped belt) */
+  dir?: Direction;
   /** e.g. 'not moving' */
   reason?: string;
 }

@@ -169,7 +169,7 @@ describe('line details', () => {
 
   it('block rates for the selection panel', () => {
     const r: FlowReport = {
-      lines: [], warnings: [],
+      lines: [], warnings: [], arrows: [],
       blockRates: [{ pos: [1, 0, 0], line: 0, itemsPerMin: 38.71 }, { pos: [1, 0, 0], line: 2, itemsPerMin: 150 }, { pos: [2, 0, 0], line: 0, itemsPerMin: 1 }],
     };
     expect(blockRateTexts(r, posKey, '1,0,0')).toEqual(['Items: at most ≈38.7/min (Line 1)', 'Items: at most 150/min (Line 3)']);
@@ -178,7 +178,7 @@ describe('line details', () => {
   it('block rates: unbounded and loop lines', () => {
     const r: FlowReport = {
       lines: [line({ id: 1, atMost: null, path: [{ kind: 'belt', id: 'create:belt', pos: [5, 0, 0] }] })],
-      warnings: [],
+      warnings: [], arrows: [],
       blockRates: [{ pos: [1, 0, 0], line: 0, itemsPerMin: Infinity }],
     };
     expect(blockRateTexts(r, posKey, '1,0,0')).toEqual(['Items: no limit found (Line 1)']);

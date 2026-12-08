@@ -600,7 +600,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     const nodes = ranges.map((segs) => {
       const node = addNode(ctx, {
         kind: 'belt', blockId: BELT, blocks: segs.map((m) => m.pos), capacity, source: networkAssumed(ctx, ctrl.pos) ? 'assumed' : 'file',
-        split: 'overflow', ...(reason ? { reason } : {}),
+        split: 'overflow', ...(reason ? { reason } : {}), ...(carries && r !== 0 ? { dir: movement } : {}),
       });
       const info: BeltInfo = { node, complete: true, movement, moving: r !== 0 && !stop, carries, horizontal };
       for (const m of segs) ctx.belts.set(posKey(m.pos), info);

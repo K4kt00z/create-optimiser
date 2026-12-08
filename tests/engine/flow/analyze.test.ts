@@ -146,6 +146,11 @@ describe('analyzeFlow: report details', () => {
     expect(r.warnings).toEqual([]);
   });
 
+  it('flow_press_line: one direction arrow per belt range, at its middle segment, pointing where items travel', async () => {
+    const r = run(await load('flow_press_line'));
+    expect(r.arrows).toEqual([{ pos: [2, 0, 1], dir: 'east', line: 0 }, { pos: [5, 0, 1], dir: 'east', line: 0 }]);
+  });
+
   it('flow_funnel_vault: the 2-block vault gets a rate on both blocks', async () => {
     const r = run(await load('flow_funnel_vault'));
     expect(rateAt(r, [5, 1, 1])[0].itemsPerMin).toBe(2400);
