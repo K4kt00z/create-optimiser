@@ -45,7 +45,9 @@ describe('solveFlow', () => {
       [[0, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 5]]);
     const l = only(solveFlow(g));
     expect(l.atMost).toBe(20);
-    expect(l.limitedBy).toEqual({ nodes: [2], combined: 20 });
+    // The slow branch is named (1 of 2 equal shares, together 20), not the splitter.
+    expect(l.limitedBy).toEqual({ nodes: [3], combined: 20, share: { of: 2 } });
+    expect(l.otherLimits[0]).toEqual({ nodes: [4], combined: 60, share: { of: 2 } });
   });
 
   it('two entries merging into one 50 node give 50', () => {
@@ -72,7 +74,7 @@ describe('solveFlow', () => {
     expect(a.fedFrom).toBeUndefined();
     expect(b.nodes).toEqual([3, 4]);
     expect(b.atMost).toBe(25);
-    expect(b.fedFrom).toEqual({ storage: [2, 0, 0], line: a.id, atMost: 25 });
+    expect(b.fedFrom).toEqual({ storage: [2, 0, 0], line: a.id, lines: [a.id], atMost: 25 });
     expect(b.limitedBy).toEqual({ nodes: [2], combined: 25 });
     expect(b.otherLimits[0]).toEqual({ nodes: [3], combined: 100 });
   });
@@ -120,11 +122,10 @@ describe('solveFlow', () => {
     expect(l.atMost).toBe(994);
   });
 
-  it('a line that refills the chest it empties: storage supply unknown, marked, no hang', () => {
+  it('a line that refills the chest it empties is a storage loop, not analysed', () => {
     // chest 0 → 50 belt → 30 belt → chest 0 (and → storage 3 via the 50 belt).
     const l = only(solveFlow(graph([S, { cap: 50 }, { cap: 30 }, S], [[0, 1], [1, 2], [2, 0], [1, 3]])));
-    expect(l.atMost).toBe(50);
-    expect(l.fedFrom).toBeUndefined();
+    expect(l.atMost).toBeNull();
     expect(l.partial).toEqual([{ kind: 'loop', pos: [0, 0, 0], id: 'create:storage' }]);
   });
 
@@ -133,5 +134,105 @@ describe('solveFlow', () => {
     expect(l.atMost).toBe(0);
     expect(l.limitedBy).toBeUndefined();
     expect(l.otherLimits).toEqual([]);
+  });
+
+  it('a fixed splitter with a blocked branch passes nothing (spec model) and marks the line assumed', () => {
+    // Create skips outputs that do not accept; the v3a model keeps equal shares, so a dead branch stops the splitter.
+    const g = graph([S, { cap: 100 }, { kind: 'tunnel', split: 'fixed' }, { cap: 50 }, { cap: 50, reason: 'output blocked' }, S],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [3, 5]]);
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBe(0);
+    expect(l.assumed).toBe(true);
+  });
+
+  it('agrees with plain max-flow when a 1-way fixed node is inserted (LP vs Dinic)', () => {
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let trial = 0; trial < 40; trial++) {
+      const k = 6 + Math.floor(rnd() * 8);
+      const caps = Array.from({ length: k }, () => Math.floor(rnd() * 100));
+      const edges: [number, number][] = [];
+      for (let a = 0; a < k; a++) for (let b = a + 1; b < k; b++) if (rnd() < 0.35) edges.push([a + 2, b + 2]);
+      // 0 = entry storage, 1 = head (fixed or not), 2..k+1 = belts, k+2 = exit storage
+      const build = (split: 'overflow' | 'fixed') => graph(
+        [S, { cap: 500, split }, ...caps.map((cap) => ({ cap })), S],
+        [[0, 1], [1, 2], ...edges, ...Array.from({ length: k }, (_, a): [number, number] => [a + 2, k + 2])]);
+      const plain = only(solveFlow(build('overflow')));
+      const lp = only(solveFlow(build('fixed')));
+      expect(lp.atMost).toBeCloseTo(plain.atMost!, 6);
+      expect(lp.limitedBy?.nodes).toEqual(plain.limitedBy?.nodes);
+    }
+  });
+
+  it('solves a 300-node line with fixed splitters quickly', () => {
+    const nodes: N[] = [S];
+    const edges: [number, number][] = [];
+    let prev = 0;
+    for (let s = 0; s < 20; s++) {
+      const split = nodes.length; nodes.push({ kind: 'tunnel', split: 'fixed' }); edges.push([prev, split]);
+      const join = nodes.length + 14; // branch a: 7 belts, branch b: 7 belts, then a join belt
+      for (let b = 0; b < 2; b++) {
+        let p = split;
+        for (let i = 0; i < 7; i++) { const id = nodes.length; nodes.push({ cap: 200 - s - b * 3 - i }); edges.push([p, id]); p = id; }
+        edges.push([p, join]);
+      }
+      nodes.push({ cap: 400 }); prev = join;
+    }
+    nodes.push(S); edges.push([prev, nodes.length - 1]);
+    const t0 = performance.now();
+    const l = only(solveFlow(graph(nodes, edges)));
+    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(l.atMost).toBeCloseTo(2 * (200 - 19 - 3 - 6));
+  });
+});
+
+/** Reviewer probes (fix round 1). */
+describe('solveFlow — storage chains and fixed shares', () => {
+  it('P1: two lines emptying one chest share its supply further downstream', () => {
+    // A: 0 → 25 → chest 2; chest 2 → B1 (3, 100) and B2 (4, 100) → chest 7; chest 7 → E (8, 1000) → 9
+    const r = solveFlow(graph([S, { cap: 25 }, S, { cap: 100 }, { cap: 100 }, S, S, S, { cap: 1000 }, S],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [3, 7], [4, 7], [7, 8], [8, 9]]));
+    expect(r.map((l) => [l.nodes, l.atMost])).toEqual([[[0, 1], 25], [[3], 25], [[4], 25], [[8, 9], 25]]);
+    expect(r[3].fedFrom).toEqual({ storage: [7, 0, 0], line: 1, lines: [1, 2], atMost: 25 });
+  });
+
+  it('P2/P2b: a fixed splitter into a chest and an exit delivers half into the chest, whatever the edge order', () => {
+    for (const order of [[[2, 4], [2, 3]], [[2, 3], [2, 4]]] as [number, number][][]) {
+      const r = solveFlow(graph([S, { cap: 100 }, { kind: 'tunnel', split: 'fixed' }, S, S, { cap: 1000 }, S],
+        [[0, 1], [1, 2], ...order, [3, 5], [5, 6]]));
+      expect(r.map((l) => [l.nodes, l.atMost])).toEqual([[[0, 1, 2, 4], 100], [[5, 6], 50]]);
+      expect(r[1].fedFrom).toEqual({ storage: [3, 0, 0], line: 0, lines: [0], atMost: 50 });
+      expect(r[1].limitedBy).toEqual({ nodes: [3], combined: 50 });
+    }
+  });
+
+  it('P3: an overflow splitter can send everything into the chest', () => {
+    const r = solveFlow(graph([S, { cap: 100 }, {}, S, S, { cap: 1000 }, S], [[0, 1], [1, 2], [2, 4], [2, 3], [3, 5], [5, 6]]));
+    expect(r[1].atMost).toBe(100);
+  });
+
+  it('P4/P7: lines in a storage cycle are all not analysed', () => {
+    const p4 = solveFlow(graph([S, { cap: 100 }, S, { cap: 100 }, S], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1]]));
+    expect(p4.map((l) => [l.nodes, l.atMost])).toEqual([[[0, 1], null], [[3], null]]);
+    expect(p4.every((l) => l.partial.some((p) => p.kind === 'loop'))).toBe(true);
+    const p7 = solveFlow(graph([S, { cap: 5 }, S, { cap: 100 }, S, { cap: 100 }], [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 2]]));
+    expect(p7.map((l) => [l.nodes, l.atMost])).toEqual([[[0, 1], 5], [[3], null], [[5], null]]);
+    expect(p7[1].partial).toEqual([{ kind: 'loop', pos: [2, 0, 0], id: 'create:storage' }]);
+    expect(p7[2].partial).toEqual([{ kind: 'loop', pos: [4, 0, 0], id: 'create:storage' }]);
+  });
+
+  it('P5: equal shares hold when a branch is also fed from elsewhere', () => {
+    const r = solveFlow(graph([S, { cap: 200 }, { kind: 'tunnel', split: 'fixed' }, { kind: 'machine', cap: 10 }, { kind: 'machine', cap: 100 }, S, S, { cap: 200 }],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 5], [6, 7], [7, 3]]));
+    const l = only(r);
+    expect(l.atMost).toBeCloseTo(20);
+    expect(l.limitedBy).toEqual({ nodes: [3], combined: 20, share: { of: 2 } });
+  });
+
+  it('P6: branches that rejoin into a slower node: that node limits, no share', () => {
+    const l = only(solveFlow(graph([S, { cap: 200 }, { kind: 'tunnel', split: 'fixed' }, { cap: 10 }, { cap: 100 }, { cap: 15 }, S],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 5], [5, 6]])));
+    expect(l.atMost).toBeCloseTo(15);
+    expect(l.limitedBy).toEqual({ nodes: [5], combined: 15 });
   });
 });
