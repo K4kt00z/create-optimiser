@@ -264,16 +264,34 @@ export function blockedAt(ctx: FlowBuildCtx, node: number, id: string): void {
  * - mode 'side' (tunnel side outputs, BeltTunnelInteractionHandler.java:79-84): nothing happens without direct input.
  */
 export function insertInto(ctx: FlowBuildCtx, from: number, p: Vec3, side: Direction, mode: 'belt' | 'eject' | 'side'): void {
+  resolveInsert(ctx, fromSink(ctx, from), p, side, mode);
+}
+
+/** Where resolved items go: edges from a node, or (`fedSink`) `feeds` entries for whatever would receive them. */
+interface Sink { edge(to: number): void; cont(pos: Vec3, id: string): void; blocked(id: string): void }
+const fromSink = (ctx: FlowBuildCtx, from: number): Sink => ({
+  edge: (to) => addEdge(ctx, from, to),
+  cont: (pos, id) => ctx.continues.push({ node: from, pos, id }),
+  blocked: (id) => blockedAt(ctx, from, id),
+});
+/** Items handed on by a not-followed block: each receiving node is "fed by" it. */
+const fedSink = (ctx: FlowBuildCtx, by: { pos: Vec3; id: string }): Sink => ({
+  edge: (to) => ctx.feeds.push({ node: to, pos: by.pos, id: by.id }),
+  cont: () => {},
+  blocked: () => {},
+});
+
+function resolveInsert(ctx: FlowBuildCtx, sink: Sink, p: Vec3, side: Direction, mode: 'belt' | 'eject' | 'side'): void {
   const t = targetAt(ctx, p);
   switch (t.t) {
     case 'node':
-      if (acceptsDirect(ctx, t.node, p, side)) addEdge(ctx, from, t.node);
-      else if (mode !== 'side') blockedAt(ctx, from, ctx.byPos.get(posKey(p))?.id ?? ctx.nodes[t.node].blockId);
+      if (acceptsDirect(ctx, t.node, p, side)) sink.edge(t.node);
+      else if (mode !== 'side') sink.blocked(ctx.byPos.get(posKey(p))?.id ?? ctx.nodes[t.node].blockId);
       return;
-    case 'not_followed': ctx.continues.push({ node: from, pos: p, id: t.id }); return;
-    case 'outside': addEdge(ctx, from, outsideNode(ctx, p, 'exit', LEAVES)); return;
-    case 'empty': if (mode !== 'side') dropInto(ctx, from, p, true); return;
-    case 'other': if (mode !== 'side') blockedAt(ctx, from, t.id); return;
+    case 'not_followed': sink.cont(p, t.id); return;
+    case 'outside': sink.edge(outsideNode(ctx, p, 'exit', LEAVES)); return;
+    case 'empty': if (mode !== 'side') resolveDrop(ctx, sink, p, true); return;
+    case 'other': if (mode !== 'side') sink.blocked(t.id); return;
   }
 }
 
@@ -284,23 +302,31 @@ export function insertInto(ctx: FlowBuildCtx, from: number, p: Vec3, side: Direc
  * stops while its last item is still in front of it, FunnelBlockEntity.java:130-137/148-155) → no edge.
  */
 export function dropInto(ctx: FlowBuildCtx, from: number, p: Vec3, world: boolean): void {
+  resolveDrop(ctx, fromSink(ctx, from), p, world);
+}
+function resolveDrop(ctx: FlowBuildCtx, sink: Sink, p: Vec3, world: boolean): void {
   for (let q: Vec3 = p; ; q = rel(q, 'down')) {
     const t = targetAt(ctx, q);
     if (t.t === 'empty') continue;
-    if (t.t === 'outside') { addEdge(ctx, from, outsideNode(ctx, q, 'exit', LEAVES)); return; }
-    if (t.t === 'not_followed') { ctx.continues.push({ node: from, pos: q, id: t.id }); return; }
-    if (t.t === 'node' && acceptsEntity(ctx, t.node, q)) { addEdge(ctx, from, t.node); return; }
-    if (world) addEdge(ctx, from, outsideNode(ctx, q, 'exit', EJECTED));
+    if (t.t === 'outside') { sink.edge(outsideNode(ctx, q, 'exit', LEAVES)); return; }
+    if (t.t === 'not_followed') { sink.cont(q, t.id); return; }
+    if (t.t === 'node' && acceptsEntity(ctx, t.node, q)) { sink.edge(t.node); return; }
+    if (world) sink.edge(outsideNode(ctx, q, 'exit', EJECTED));
     return;
   }
 }
 
-/** `from` inserts into the inventory at `p` (funnel into its attached block, basin output). */
+/**
+ * `from` inserts into the inventory at `p` (funnel into its attached block, basin output). A known block without an
+ * inventory (stone) takes nothing: no edge, `from` gets reason "no inventory".
+ */
 export function insertIntoInventory(ctx: FlowBuildCtx, from: number, p: Vec3): void {
   const t = targetAt(ctx, p);
-  if (t.t === 'node' && insertable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) addEdge(ctx, from, t.node);
+  const b = ctx.byPos.get(posKey(p));
+  if (t.t === 'node' && insertable(ctx.nodes[t.node], b)) addEdge(ctx, from, t.node);
   // Not-followed blocks AND any other known inventory v3a does not model (furnaces, shulker boxes, crafters, …).
-  else if (t.t === 'not_followed' || t.t === 'other') ctx.continues.push({ node: from, pos: p, id: t.id });
+  else if (t.t === 'not_followed' || (t.t === 'other' && hasInventory(b))) ctx.continues.push({ node: from, pos: p, id: t.id });
+  else if (t.t === 'other') ctx.nodes[from].reason ??= 'no inventory';
   else if (t.t === 'outside') addEdge(ctx, from, outsideNode(ctx, p, 'exit', LEAVES));
 }
 
@@ -311,9 +337,13 @@ export function takeFrom(ctx: FlowBuildCtx, node: number, to: number): void {
   else addEdge(ctx, outputOf(ctx, node), to);
 }
 
-/** `to` extracts from the inventory at `p` (a solid block without an inventory gives nothing). */
-export function extractFrom(ctx: FlowBuildCtx, p: Vec3, to: number): void {
+/**
+ * `to` extracts from the inventory at `p`. A known block without an inventory (stone) gives nothing; with `explain`
+ * (funnels: the block is the funnel's only source) `to` gets reason "no inventory".
+ */
+export function extractFrom(ctx: FlowBuildCtx, p: Vec3, to: number, explain = false): void {
   const t = targetAt(ctx, p);
+  if (explain && t.t === 'other' && !hasInventory(ctx.byPos.get(posKey(p)))) ctx.nodes[to].reason ??= 'no inventory';
   if (t.t === 'node' && extractable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) takeFrom(ctx, t.node, to);
   else if (t.t === 'not_followed' || (t.t === 'other' && hasInventory(ctx.byPos.get(posKey(p))))) {
     ctx.feeds.push({ node: to, pos: p, id: t.id });
@@ -758,7 +788,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     switch (mode) {
       case 'push': {
         // activateExtractingBeltFunnel (FunnelBlockEntity.java:198-233): inventory → DirectBeltInput below, side = facing.
-        extractFrom(ctx, inv, node);
+        extractFrom(ctx, inv, node, true);
         const t = targetAt(ctx, below);
         if (t.t === 'node' && acceptsDirect(ctx, t.node, below, f)) addEdge(ctx, node, t.node);
         else if (t.t === 'not_followed') ctx.continues.push({ node, pos: below, id: t.id });
@@ -778,7 +808,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
         // activateExtractor (FunnelBlockEntity.java:120-186): item entity spawned at the centre + facing × (.5 down,
         // .25 sideways) and .45 lower when horizontal — inside the funnel's cell, so it falls to the block below.
         // Facing up launches it upwards and it falls back on the funnel: no edge.
-        extractFrom(ctx, inv, node);
+        extractFrom(ctx, inv, node, true);
         if (f !== 'up') dropInto(ctx, node, below, false);
         break;
       }
@@ -816,6 +846,12 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     const before = positive ? sub(first, vec) : add(last, vec);
     const next = positive ? add(last, vec) : sub(first, vec);
     if (!inBounds(ctx, before)) addEdge(ctx, outsideNode(ctx, before, 'entry', ENTERS), nodes[0]);
+    else {
+      // A not-followed block where items would come onto the belt's start (a drill, an ejector, an addon block): the
+      // belt may be fed by it.
+      const t = targetAt(ctx, before);
+      if (t.t === 'not_followed') ctx.feeds.push({ node: nodes[0], pos: before, id: t.id });
+    }
 
     for (let k = 0; k < ranges.length; k++) {
       let head = nodes[k];
@@ -850,6 +886,8 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
         if (flowing) addEdge(ctx, head, nodes[k + 1]);
         else if (fedBy) ctx.feeds.push({ node: nodes[k + 1], pos: fedBy.pos, id: fedBy.id });
       } else if (flowing) insertInto(ctx, head, next, mv, 'belt');
+      // A deployer/spout on the last segment takes the items over; whatever the belt end hands on to is fed by it.
+      else if (fedBy) resolveInsert(ctx, fedSink(ctx, fedBy), next, mv, 'belt');
     }
   }
 
