@@ -8,7 +8,7 @@ Everything runs in your browser. Your file never leaves your computer: there is 
 
 1. In Minecraft, save your build with Create's Schematic and Quill. This gives you a `.nbt` file.
 2. Open the app and drop the `.nbt` file onto the page (or click to pick it).
-3. Read the report next to the 3D view: Overview, Machines, Materials, Warnings and Assumptions. Click a row, or a block in the 3D view, to highlight it and see its RPM, stress and network below the viewer.
+3. Read the report next to the 3D view: Overview, Machines, Materials, Item flow, Warnings and Assumptions. Click a row, or a block in the 3D view, to highlight it and see its RPM, stress and network below the viewer.
 
 ## What the numbers mean
 
@@ -17,6 +17,23 @@ Everything runs in your browser. Your file never leaves your computer: there is 
 - **Ops/min**: operations per minute a machine could do at its RPM. A leading "≈" means the figure is approximate.
 - **Bottleneck (★)**: the machine in a chain that limits throughput.
 - **assumed**: the schematic does not store the value (for example water wheel flow or steam engine efficiency), so a default was used. Change it in the Assumptions tab and the report is recomputed.
+
+## Item flow
+
+The Item flow tab follows your item lines (belts, funnels, tunnels, chutes, mechanical arms, basins, presses and other machines, chests, barrels and vaults) and shows how many items per minute each line can move. A line is a path from a source (a chest, vault or creative crate, or an open belt end) to wherever it ends. Each line has a headline such as "at most 150 items/min" and names the block that limits it. In the 3D view, "By item flow" colours blocks by line.
+
+These are "at most" numbers, not what your build will actually do. They assume full stacks of 64 (unless the file says otherwise, for example a brass funnel's stack size), standard recipe times and 1 item per operation. Those assumptions are all marked assumed. Belt speed follows the network's RPM, so a slow or stopped belt gives a lower number or 0.
+
+Some figures worth knowing, all from Create 6.0.10:
+
+- An andesite funnel moves 1 item at a time, which is 150 items/min at the default timer.
+- A mechanical arm's best case is roughly 1,370 items/min at 64 RPM. Arms pause to search between moves, so a real arm is often slower.
+
+When a line splits, the tool follows Create's own modes: andesite tunnels and brass tunnels in split or round-robin modes give each side a fixed share, while "prefer nearest", "randomize" and "prefer first" let items overflow to whichever side has room. An even split is limited by its slowest share, and the slow machine behind it is the one named.
+
+A chest, barrel or vault in the middle of a path splits it into two lines. The later line can't go faster than the earlier one fills the chest. A line fed only by blocks the tool doesn't follow shows its number as "if fed fully".
+
+Not followed: packagers and the stock network, frogports and postboxes, chain conveyors, weighted ejectors, deployers, spouts and drains, drills and harvesters, vanilla hoppers and droppers, trains, moving contraptions and addon blocks. Where a line reaches one of these it shows "continues into … (not followed)" or "fed by … (not followed)". A belt loop or arm cycle is reported as not analysed.
 
 ## Improve
 
@@ -38,8 +55,8 @@ The download is your original file with only the ticked changes applied. Values 
 
 - It only makes in-place changes. It does not move or add blocks, so there is no compacting and no extra machines at the bottleneck.
 - Speed changes need a rotation speed controller or a creative motor.
-- It does not model item flow or whole-line throughput.
-- Contraptions, trains and fluids are not modelled.
+- Item flow gives "at most" capacities from the assumptions above, not simulated throughput. It does not follow recipes, item types, or the blocks listed under Item flow as not followed.
+- Contraptions, trains and fluids are not modelled, and item flow stops at them.
 - Blocks from addons are listed as unknown.
 - Only Create 6.x on Minecraft 1.21.1 `.nbt` files are supported.
 - All values are Create 6.0.10 defaults. Servers with changed configs will differ.
