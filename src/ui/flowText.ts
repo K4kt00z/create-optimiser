@@ -48,41 +48,51 @@ export function flowHeadline(l: FlowLine): string {
   if (!l.limitedBy || blocks.length === 0) return head;
   if (l.atMost === 0) {
     const why = blocks.find((b) => b.reason);
-    if (why) return `${head} — ${at(why)} is ${why.reason}`;
+    if (why) return `${head} — ${at(why)}: ${why.reason}`;
   }
   const share = l.limitedBy.share;
-  let s = `${head} — limited by ${groupText(blocks)}`;
-  if (share) s += blocks.length === 1 ? ` (1 of ${share.of} equal shares)` : ` (each 1 of ${share.of} equal shares)`;
+  let s = `${head} — limited by ${groupText(blocks)}${shareNote(blocks.length, share)}`;
   if (share || blocks.length > 1) s += `, together at most ${fmtRate(l.limitedBy.combined)}/min`;
   return s;
 }
 
-/** "Other limits: andesite belt funnel 150/min · belt 10,240/min", or undefined when there are none. */
+const shareNote = (n: number, share: { of: number } | undefined) =>
+  !share ? '' : n === 1 ? ` (1 of ${share.of} equal shares)` : ` (each 1 of ${share.of} equal shares)`;
+
+/**
+ * "Other limits: andesite belt funnel at 1, 1, 1 150/min · 2 belts at … and …, together 10,240/min", or undefined
+ * when there are none. Unbounded limits are left out.
+ */
 export function otherLimitsText(l: FlowLine): string | undefined {
-  const parts = l.otherLimits.filter((o) => o.blocks.length > 0).map((o) => {
-    const name = o.blocks.length === 1 || !o.blocks.every((b) => b.id === o.blocks[0].id)
-      ? (o.blocks.length === 1 ? blockName(o.blocks[0].id) : `${o.blocks.length} blocks`)
-      : `${o.blocks.length} ${plural(blockName(o.blocks[0].id))}`;
-    return `${name} ${fmtRate(o.combined)}/min`;
-  });
+  const parts = l.otherLimits.filter((o) => o.blocks.length > 0 && Number.isFinite(o.combined)).map((o) =>
+    o.blocks.length === 1 && !o.share
+      ? `${at(o.blocks[0])} ${fmtRate(o.combined)}/min`
+      : `${groupText(o.blocks)}${shareNote(o.blocks.length, o.share)}, together ${fmtRate(o.combined)}/min`);
   return parts.length ? `Other limits: ${parts.join(' · ')}` : undefined;
 }
 
-/** Where a line is only partly followed (loops are covered by the headline). */
+/**
+ * Where a line is only partly followed (loops are covered by the headline). The "if fed fully" bound is said once,
+ * on the last fed-by note.
+ */
 export function partialTexts(l: FlowLine): string[] {
   const out: string[] = [];
-  for (const p of l.partial) {
+  const lastFed = l.partial.map((p) => p.kind).lastIndexOf('fed_by');
+  l.partial.forEach((p, i) => {
     if (p.kind === 'continues') out.push(`continues into ${at(p)} (not followed)`);
     else if (p.kind === 'fed_by') {
-      const full = l.ifFedFully && l.atMost !== null && Number.isFinite(l.atMost)
+      const full = i === lastFed && l.ifFedFully && l.atMost !== null && Number.isFinite(l.atMost)
         ? ` — at most ${fmtRate(l.atMost)}/min if fed fully` : '';
       out.push(`fed by ${at(p)} (not followed)${full}`);
     }
-  }
+  });
   return out;
 }
 
-/** "fed from chest at x, y, z, which receives at most 150/min from Line 2" */
+/**
+ * "fed from chest at x, y, z, which receives at most 150/min from Line 2"; unbounded supply:
+ * "fed from chest at x, y, z, filled by Line 2 (no limit found)".
+ */
 export function fedFromText(l: FlowLine, id: (pos: Vec3) => string | undefined): string | undefined {
   const f = l.fedFrom;
   if (!f) return undefined;
@@ -91,6 +101,7 @@ export function fedFromText(l: FlowLine, id: (pos: Vec3) => string | undefined):
   const lines = f.lines.length > 1
     ? `Lines ${joinWords(f.lines.map((n) => String(n + 1)))}`
     : lineLabel(f.line);
+  if (!Number.isFinite(f.atMost)) return `fed from ${where}, filled by ${lines} (no limit found)`;
   return `fed from ${where}, which receives at most ${fmtRate(f.atMost)}/min from ${lines}`;
 }
 
@@ -99,9 +110,18 @@ const joinWords = (w: string[]) => (w.length <= 1 ? w.join('') : `${w.slice(0, -
 /** Whether a line's numbers rest on assumptions (the line's own flag, or a storage supply it is limited by). */
 export const lineAssumed = (l: FlowLine) => l.assumed || (l.limitedByBlocks ?? []).some((b) => b.source === 'assumed');
 
-/** "Items: at most ≈38.7/min (Line 1)" per line the block is in, for the selection panel. */
+/**
+ * For the selection panel, per line the block is in: "Items: at most ≈38.7/min (Line 1)" ("Items: no limit found
+ * (Line 1)" if unbounded), and "Items: not analysed (loop, Line 2)" for a loop line whose path names the block.
+ */
 export function blockRateTexts(r: FlowReport, key: (pos: Vec3) => string, k: string): string[] {
-  return r.blockRates
+  const out = r.blockRates
     .filter((b) => key(b.pos) === k)
-    .map((b) => `Items: at most ${fmtRate(b.itemsPerMin)}/min (${lineLabel(b.line)})`);
+    .map((b) => Number.isFinite(b.itemsPerMin)
+      ? `Items: at most ${fmtRate(b.itemsPerMin)}/min (${lineLabel(b.line)})`
+      : `Items: no limit found (${lineLabel(b.line)})`);
+  for (const l of r.lines) {
+    if (l.atMost === null && l.path.some((p) => key(p.pos) === k)) out.push(`Items: not analysed (loop, ${lineLabel(l.id)})`);
+  }
+  return out;
 }
