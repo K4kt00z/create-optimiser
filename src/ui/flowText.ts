@@ -60,14 +60,14 @@ const shareNote = (n: number, share: { of: number } | undefined) =>
   !share ? '' : n === 1 ? ` (1 of ${share.of} equal shares)` : ` (each 1 of ${share.of} equal shares)`;
 
 /**
- * "Other limits: andesite belt funnel at 1, 1, 1 150/min · 2 belts at … and …, together 10,240/min", or undefined
+ * "Other limits: andesite belt funnel at 1, 1, 1: 150/min · 2 belts at … and …: together 10,240/min", or undefined
  * when there are none. Unbounded limits are left out.
  */
 export function otherLimitsText(l: FlowLine): string | undefined {
   const parts = l.otherLimits.filter((o) => o.blocks.length > 0 && Number.isFinite(o.combined)).map((o) =>
     o.blocks.length === 1 && !o.share
-      ? `${at(o.blocks[0])} ${fmtRate(o.combined)}/min`
-      : `${groupText(o.blocks)}${shareNote(o.blocks.length, o.share)}, together ${fmtRate(o.combined)}/min`);
+      ? `${at(o.blocks[0])}: ${fmtRate(o.combined)}/min`
+      : `${groupText(o.blocks)}${shareNote(o.blocks.length, o.share)}: together ${fmtRate(o.combined)}/min`);
   return parts.length ? `Other limits: ${parts.join(' · ')}` : undefined;
 }
 

@@ -78,7 +78,7 @@ describe('line details', () => {
       ],
     });
     expect(otherLimitsText(l)).toBe(
-      'Other limits: andesite belt funnel at 1, 1, 1 150/min · belt at 1, 0, 1 10,240/min · belt at 4, 0, 1 10,240/min',
+      'Other limits: andesite belt funnel at 1, 1, 1: 150/min · belt at 1, 0, 1: 10,240/min · belt at 4, 0, 1: 10,240/min',
     );
     expect(otherLimitsText(line({}))).toBeUndefined();
   });
@@ -92,8 +92,8 @@ describe('line details', () => {
       ],
     });
     expect(otherLimitsText(l)).toBe(
-      'Other limits: 2 mechanical presses at 3, 2, 5 and 3, 2, 1 (each 1 of 2 equal shares), together ≈77.4/min · ' +
-      'depot at 0, 0, 0 and chute at 1, 0, 0, together 300/min',
+      'Other limits: 2 mechanical presses at 3, 2, 5 and 3, 2, 1 (each 1 of 2 equal shares): together ≈77.4/min · ' +
+      'depot at 0, 0, 0 and chute at 1, 0, 0: together 300/min',
     );
     expect(otherLimitsText(line({ otherLimits: [{ nodes: [1], combined: Infinity, blocks: [{ id: 'create:belt', pos: [0, 0, 0] }] }] })))
       .toBeUndefined();

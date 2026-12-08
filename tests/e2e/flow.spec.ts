@@ -31,7 +31,7 @@ test('press line: line header and limiting press', async ({ page }) => {
   await expect(panel).toContainText('limited by mechanical press at');
   await expect(panel).toContainText('At most ≈38.7 items/min');
   await expect(panel.locator('.badge.assumed')).toHaveCount(1);
-  await expect(panel).toContainText('Other limits:');
+  await expect(panel).toContainText('Other limits: andesite belt funnel at 1, 1, 1: 150/min · belt at 1, 0, 1: 10,240/min');
 });
 
 test('tunnel split: group of presses', async ({ page }) => {
