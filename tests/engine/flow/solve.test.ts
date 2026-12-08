@@ -127,4 +127,11 @@ describe('solveFlow', () => {
     expect(l.fedFrom).toBeUndefined();
     expect(l.partial).toEqual([{ kind: 'loop', pos: [0, 0, 0], id: 'create:storage' }]);
   });
+
+  it('a line with no supply delivers 0 with no limiting group', () => {
+    const l = only(solveFlow(graph([{ cap: 100 }, { cap: 50 }, S], [[0, 1], [1, 2]])));
+    expect(l.atMost).toBe(0);
+    expect(l.limitedBy).toBeUndefined();
+    expect(l.otherLimits).toEqual([]);
+  });
 });

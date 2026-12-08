@@ -270,7 +270,8 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       nodes: s.cut.map((i) => elems[i].node).sort((a, b) => a - b),
       combined: s.cut.reduce((sum, i) => sum + c[i], 0),
     });
-    const limitedBy = main.flow === Infinity ? undefined : limitOf(main, caps);
+    // No finite cut (unlimited) or an empty one (no supply at all): nothing limits the line.
+    const limitedBy = main.flow === Infinity || main.cut.length === 0 ? undefined : limitOf(main, caps);
 
     // 6. Other limits: lift the current cut, re-solve, up to 3 times while finite.
     const otherLimits: Limit[] = [];
@@ -280,7 +281,7 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       cur = cur.slice();
       for (const i of cut) cur[i] = Infinity;
       const s = solveNet(net, cur);
-      if (s.flow === Infinity) break;
+      if (s.flow === Infinity || s.cut.length === 0) break;
       otherLimits.push(limitOf(s, cur));
       cut = s.cut;
     }
