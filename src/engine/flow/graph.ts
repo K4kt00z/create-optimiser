@@ -149,9 +149,9 @@ export function outsideNode(ctx: FlowBuildCtx, p: Vec3, role: 'entry' | 'exit', 
   return n;
 }
 
-const LEAVES = 'leaves the structure';
-const EJECTED = 'ejected into the world';
-const ENTERS = 'enters from outside the structure';
+export const LEAVES = 'leaves the structure';
+export const EJECTED = 'ejected into the world';
+export const ENTERS = 'enters from outside the structure';
 
 /**
  * DirectBeltInputBehaviour.canInsertFromSide(side) of the block at `p` (`side` = direction the item travels).
@@ -350,7 +350,7 @@ function beltGroups(ctx: FlowBuildCtx): BeltGroup[] {
 }
 
 /** Network stop reason of the block at `p` from the v1 report (Create stops overstressed networks, breaks conflicts). */
-function stopReason(ctx: FlowBuildCtx, p: Vec3): string | undefined {
+export function stopReason(ctx: FlowBuildCtx, p: Vec3): string | undefined {
   const m = ctx.machineReports.get(posKey(p));
   if (m?.stopped) return m.stopped;
   const br = ctx.blockReports.get(posKey(p));
@@ -359,7 +359,7 @@ function stopReason(ctx: FlowBuildCtx, p: Vec3): string | undefined {
   if (net?.overstressed) return 'overstressed';
   return undefined;
 }
-const networkAssumed = (ctx: FlowBuildCtx, p: Vec3): boolean => {
+export const networkAssumed = (ctx: FlowBuildCtx, p: Vec3): boolean => {
   const br = ctx.blockReports.get(posKey(p));
   return br?.network !== undefined && !!ctx.networks.get(br.network)?.assumed;
 };
