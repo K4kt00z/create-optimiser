@@ -145,3 +145,15 @@ export function select(key?: string): void {
   app.selected = key;
   if (key !== undefined) wantFlow();
 }
+
+/** The item line picked in the Item flow tab (outlined in 3D), for the flow report it was picked in. */
+let flowPick = $state.raw<{ flow: FlowReport; line: number } | undefined>(undefined);
+export const flowLine = {
+  /** the picked line's id, while the current flow report is the one it was picked in */
+  get line(): number | undefined { return flowPick && flowPick.flow === app.flow ? flowPick.line : undefined; },
+  /** picks `id` (undefined clears); picking the picked line again clears it */
+  toggle(id: number | undefined): void {
+    const f = app.flow;
+    flowPick = id === undefined || !f || flowLine.line === id ? undefined : { flow: f, line: id };
+  },
+};

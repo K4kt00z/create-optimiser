@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { app, select, wantFlow } from './state.svelte';
+  import { app, flowLine, select, wantFlow } from './state.svelte';
   import { improve } from './improve.svelte';
   import type { FlowView, ViewMode, ViewerBlock, ViewerScene } from './viewer/scene';
-  import { lineLabel } from './flowText';
+  import { lineBlocks, lineLabel } from './flowText';
   import { posKey, type BlockReport } from '../engine/types';
 
   const MODES: { id: ViewMode; label: string }[] = [
@@ -92,12 +92,20 @@
     scene?.setSelected(app.selected);
   });
 
+  // The Improve tab's suggestion, else the line picked in the Item flow tab (each clears when its tab closes).
+  const highlight = $derived.by((): string[] => {
+    if (improve.highlight.length) return improve.highlight;
+    const f = app.flow;
+    const id = flowLine.line;
+    return f && id !== undefined ? lineBlocks(f, id).map(posKey) : [];
+  });
+
   $effect(() => {
-    scene?.setHighlight(improve.highlight);
+    scene?.setHighlight(highlight);
   });
 </script>
 
-<div class="viewer" bind:this={host} data-ready={ready ? 'true' : undefined} data-mode={mode}>
+<div class="viewer" bind:this={host} data-ready={ready ? 'true' : undefined} data-mode={mode} data-highlighted={highlight.length}>
   <div class="modes" role="group" aria-label="Colour blocks">
     {#each MODES as m (m.id)}
       <button

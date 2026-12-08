@@ -1,5 +1,5 @@
 import type { FlowLine, FlowReport } from '../engine/flow/analyze';
-import type { Vec3 } from '../engine/types';
+import { posKey, type Vec3 } from '../engine/types';
 import { blockName, fmtOps, fmtPos, plural } from './format';
 
 /*
@@ -143,5 +143,22 @@ export function blockRateTexts(r: FlowReport, key: (pos: Vec3) => string, k: str
   for (const l of r.lines) {
     if (l.atMost === null && l.path.some((p) => key(p.pos) === k)) out.push(`Items: not analysed (loop, ${lineLabel(l.id)})`);
   }
+  return out;
+}
+
+/**
+ * The blocks of line `id` for the 3D highlight: every block with a rate on the line (all blocks of belt ranges, double
+ * chests, vaults), then the path's steps (storages between lines, lines that carry nothing or are not analysed), once
+ * each. Outside steps have no block and are left out.
+ */
+export function lineBlocks(r: FlowReport, id: number): Vec3[] {
+  const seen = new Set<string>();
+  const out: Vec3[] = [];
+  const add = (p: Vec3) => {
+    const k = posKey(p);
+    if (!seen.has(k)) { seen.add(k); out.push(p); }
+  };
+  for (const b of r.blockRates) if (b.line === id) add(b.pos);
+  for (const s of r.lines.find((l) => l.id === id)?.path ?? []) if (s.kind !== 'outside') add(s.pos);
   return out;
 }

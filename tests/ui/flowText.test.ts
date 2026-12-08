@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FlowLine, FlowReport } from '../../src/engine/flow/analyze';
-import { blockRateTexts, fedFromText, flowHeadline, fmtRate, lineAssumed, otherLimitsText, partialTexts } from '../../src/ui/flowText';
+import { blockRateTexts, fedFromText, flowHeadline, fmtRate, lineAssumed, lineBlocks, otherLimitsText, partialTexts } from '../../src/ui/flowText';
 import { posKey } from '../../src/engine/types';
 
 const PRESS = 'create:mechanical_press';
@@ -184,5 +184,24 @@ describe('line details', () => {
     expect(blockRateTexts(r, posKey, '1,0,0')).toEqual(['Items: no limit found (Line 1)']);
     expect(blockRateTexts(r, posKey, '5,0,0')).toEqual(['Items: not analysed (loop, Line 2)']);
     expect(blockRateTexts(r, posKey, '9,0,0')).toEqual([]);
+  });
+});
+
+describe('lineBlocks', () => {
+  it("a line's blocks: every block with a rate on the line plus its path (outside steps left out), once each", () => {
+    const r: FlowReport = {
+      lines: [
+        line({ id: 0, path: [
+          { kind: 'storage', id: 'minecraft:chest', pos: [0, 1, 1] }, { kind: 'belt', id: 'create:belt', pos: [1, 0, 1] },
+          { kind: 'outside', id: 'outside', pos: [9, -1, 1] },
+        ] }),
+        line({ id: 1, atMost: null, path: [{ kind: 'belt', id: 'create:belt', pos: [5, 0, 0] }] }),
+      ],
+      warnings: [], arrows: [],
+      blockRates: [{ pos: [1, 0, 1], line: 0, itemsPerMin: 5 }, { pos: [2, 0, 1], line: 0, itemsPerMin: 5 }, { pos: [7, 0, 0], line: 1, itemsPerMin: 1 }],
+    };
+    expect(lineBlocks(r, 0).map(posKey)).toEqual(['1,0,1', '2,0,1', '0,1,1']);
+    expect(lineBlocks(r, 1).map(posKey)).toEqual(['7,0,0', '5,0,0']);
+    expect(lineBlocks(r, 5)).toEqual([]);
   });
 });

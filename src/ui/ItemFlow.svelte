@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { app, wantFlow } from './state.svelte';
+  import { app, flowLine, wantFlow } from './state.svelte';
+  import { onDestroy } from 'svelte';
   import { fedFromText, flowHeadline, lineAssumed, lineLabel, otherLimitsText, partialTexts } from './flowText';
   import { posKey, type Vec3 } from '../engine/types';
 
   $effect(wantFlow);
+  // like the Improve tab's highlight, the picked line's outline goes when the tab closes
+  onDestroy(() => flowLine.toggle(undefined));
 
   const flow = $derived(app.flow);
   /** block id at a position, for storages named only by position (fedFrom) */
@@ -27,7 +30,10 @@
       {@const fed = fedFromText(l, idAt)}
       {@const other = otherLimitsText(l)}
       <li>
-        <h3>{lineLabel(l.id)}{#if partial.length}<span class="partial">(partial)</span>{/if}</h3>
+        <h3>
+          <button type="button" class="pick" aria-pressed={flowLine.line === l.id} title="Outline this line's blocks in the 3D view"
+            onclick={() => flowLine.toggle(l.id)}>{lineLabel(l.id)}</button>{#if partial.length}<span class="partial">(partial)</span>{/if}
+        </h3>
         <p class="headline">
           {flowHeadline(l)}{#if lineAssumed(l)}<span class="badge assumed">assumed</span>{/if}
         </p>
@@ -49,6 +55,10 @@
   .lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
   .lines li { border-bottom: 1px solid #eef; padding-bottom: 0.6rem; }
   h3 { margin: 0 0 0.25rem; font-size: 1rem; }
+  .pick { font: inherit; font-weight: 600; color: #2b4c7e; background: none; border: 1px solid transparent; border-radius: 4px; padding: 0 0.3rem; margin-left: -0.3rem; cursor: pointer; }
+  .pick:hover { border-color: #aac; }
+  .pick[aria-pressed='true'] { background: #00c8e6; border-color: #00a5be; color: #023; }
+  .pick:focus-visible { outline: 2px solid #26c; outline-offset: 1px; }
   .partial { font-weight: normal; color: #741; margin-left: 0.4rem; font-size: 0.85rem; }
   p { margin: 0.15rem 0; font-size: 0.9rem; }
   .headline { font-weight: 600; font-variant-numeric: tabular-nums; }

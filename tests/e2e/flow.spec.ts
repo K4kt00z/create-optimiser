@@ -104,3 +104,39 @@ test('an assumption edit recomputes item flow', async ({ page }) => {
   await expect(panel.locator('.headline')).toContainText('At most 0 items/min');
   await expect(panel).not.toContainText("Couldn't analyse item flow");
 });
+
+// Two lines through a chest: chest A → andesite belt funnel → belt → chest X → brass belt funnel → belt → chest B.
+const beltFunnel = (pos: P, facing: string, brass = false) =>
+  ({ pos, id: brass ? 'create:brass_belt_funnel' : 'create:andesite_belt_funnel', props: { horizontal_facing: facing, shape: 'retracted', powered: 'false' } });
+const chestAt = (pos: P) => ({ pos, id: 'minecraft:chest', props: { facing: 'north', type: 'single' } });
+const motorAt = (pos: P, rpm: number) => ({ pos, id: 'create:creative_motor', props: { facing: 'south' }, nbt: { ScrollValue: rpm } });
+const chain: StructureSpec = {
+  size: [10, 3, 3],
+  blocks: [
+    ...beltEast([1, 0, 1], 3), motorAt([1, 0, 0], -64), chestAt([0, 1, 1]), beltFunnel([1, 1, 1], 'east'), beltFunnel([3, 1, 1], 'west'), chestAt([4, 1, 1]),
+    beltFunnel([5, 1, 1], 'east', true), ...beltEast([5, 0, 1], 3), motorAt([5, 0, 0], -64), beltFunnel([7, 1, 1], 'west'), chestAt([8, 1, 1]),
+  ],
+};
+
+test('clicking a line highlights its blocks in 3D; again clears, another line moves it', async ({ page }) => {
+  const buffer = Buffer.from(await buildStructureNbt(chain));
+  await page.getByLabel('Choose schematic file').setInputFiles({ name: 'chain.nbt', mimeType: 'application/octet-stream', buffer });
+  const viewer = page.locator('.viewer[data-ready="true"]');
+  await expect(viewer).toBeVisible({ timeout: 30_000 });
+  const panel = await openFlow(page);
+  const line1 = panel.getByRole('button', { name: 'Line 1', exact: true });
+  const line2 = panel.getByRole('button', { name: 'Line 2', exact: true });
+  await expect(viewer).toHaveAttribute('data-highlighted', '0');
+  await line1.click();
+  await expect(line1).toHaveAttribute('aria-pressed', 'true');
+  // Line 1: chest A, funnel, 3 belt segments, funnel, chest X
+  await expect(viewer).toHaveAttribute('data-highlighted', '7');
+  await line2.click();
+  await expect(line1).toHaveAttribute('aria-pressed', 'false');
+  await expect(line2).toHaveAttribute('aria-pressed', 'true');
+  // Line 2: chest X, brass funnel, 3 belt segments, funnel, chest B
+  await expect(viewer).toHaveAttribute('data-highlighted', '7');
+  await line2.click();
+  await expect(line2).toHaveAttribute('aria-pressed', 'false');
+  await expect(viewer).toHaveAttribute('data-highlighted', '0');
+});
