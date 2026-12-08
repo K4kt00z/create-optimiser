@@ -76,6 +76,11 @@ export interface FlowBuildCtx {
    * from them is fed by that block (`feeds`), not by the node. Use `takeFrom`.
    */
   outFedBy: Map<number, { pos: Vec3; id: string }>;
+  /**
+   * Chute positions that take direct (belt/saw/crusher) and falling-entity input, set by chutes.ts
+   * (ChuteBlockEntity.canDirectlyInsert; AbstractChuteBlock.updateEntityAfterFallOn uses the same behaviour).
+   */
+  chuteInput: Map<string, boolean>;
   /** private: edge dedupe, outside-node lookup */
   edgeKeys: Set<string>;
   outsideNodes: Map<string, number>;
@@ -159,7 +164,7 @@ export const ENTERS = 'enters from outside the structure';
  * funnel FunnelBlockEntity.java:288-297 (FunnelBlock, not extracting, facing up); basin BasinBlockEntity.java:149 and
  * millstone MillstoneBlockEntity.java:66 (any side); saw SawBlockEntity.java:114 + canProcess :461-463 (facing up only,
  * otherwise it never outputs); crusher CrushingWheelControllerBlockEntity.java:89-95 (facing down or facing == side).
- * Chutes are accepted here; chutes.ts (Task 3) owns their rules.
+ * Chutes: `ctx.chuteInput` (chutes.ts).
  */
 function acceptsDirect(ctx: FlowBuildCtx, node: number, p: Vec3, side: Direction): boolean {
   const n = ctx.nodes[node];
@@ -169,7 +174,8 @@ function acceptsDirect(ctx: FlowBuildCtx, node: number, p: Vec3, side: Direction
       const bi = ctx.belts.get(posKey(p));
       return !!bi && bi.complete && bi.moving && bi.carries && bi.movement !== opposite(side);
     }
-    case 'depot': case 'basin': case 'chute': return true;
+    case 'depot': case 'basin': return true;
+    case 'chute': return ctx.chuteInput.get(posKey(p)) === true;
     case 'funnel': return !!b && !BELT_FUNNELS.has(b.id) && b.props.extracting !== 'true' && b.props.facing === 'up';
     case 'machine': {
       if (!b) return false;
@@ -186,14 +192,16 @@ function acceptsDirect(ctx: FlowBuildCtx, node: number, p: Vec3, side: Direction
  * Item entities landing in `p`: BeltBlock.updateEntityAfterFallOn/entityInside (BeltBlock.java:166-184, only belts that
  * canTransportObjects :242), DepotBlock.java:92, BasinBlock.java:133, MillstoneBlock.java:87,
  * CrushingWheelControllerBlock.java:71/113 (the gap between the wheels), FunnelBlock.entityInside (an open funnel facing
- * up collects what falls in). Chutes: chutes.ts.
+ * up collects what falls in). Chutes: AbstractChuteBlock.updateEntityAfterFallOn (AbstractChuteBlock.java:76-106) inserts
+ * through the chute's DirectBeltInputBehaviour from UP → `ctx.chuteInput`.
  */
 function acceptsEntity(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {
   const n = ctx.nodes[node];
   const b = ctx.byPos.get(posKey(p));
   switch (n.kind) {
     case 'belt': return !!ctx.belts.get(posKey(p))?.carries;
-    case 'depot': case 'basin': case 'chute': return true;
+    case 'depot': case 'basin': return true;
+    case 'chute': return ctx.chuteInput.get(posKey(p)) === true;
     case 'funnel': return !!b && !BELT_FUNNELS.has(b.id) && b.props.extracting !== 'true' && b.props.facing === 'up';
     case 'machine': {
       if (b?.id === MILLSTONE) return true;
@@ -205,13 +213,25 @@ function acceptsEntity(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {
 }
 
 /** Inventories a funnel or a basin output can insert into (item handler capability). */
-const insertable = (n: FlowNode, b: BlockInstance | undefined) =>
+export const insertable = (n: FlowNode, b: BlockInstance | undefined) =>
   n.kind === 'storage' || n.kind === 'depot' || n.kind === 'basin' || n.kind === 'chute' || n.kind === 'belt' ||
   (n.kind === 'machine' && b?.id === MILLSTONE);
 /** Inventories a funnel can extract from. */
-const extractable = (n: FlowNode, b: BlockInstance | undefined) =>
+export const extractable = (n: FlowNode, b: BlockInstance | undefined) =>
   n.kind === 'storage' || n.kind === 'depot' || n.kind === 'basin' || n.kind === 'chute' ||
   (n.kind === 'machine' && b?.id === MILLSTONE);
+
+/**
+ * Known inventories v3a does not model (no flow node): vanilla containers and Create blocks with an item handler.
+ * Any block saved with block-entity NBT also counts. Used to tell "continues into a furnace" from "a funnel on stone".
+ */
+const UNMODELLED_INVENTORIES = new Set([
+  'minecraft:furnace', 'minecraft:blast_furnace', 'minecraft:smoker', 'minecraft:brewing_stand', 'minecraft:dispenser',
+  'minecraft:crafter', 'minecraft:chiseled_bookshelf', 'minecraft:decorated_pot', 'minecraft:composter', 'minecraft:jukebox',
+  'create:mechanical_crafter', 'create:creative_crate',
+]);
+export const hasInventory = (b: BlockInstance | undefined): boolean =>
+  !!b && (b.nbt !== undefined || UNMODELLED_INVENTORIES.has(b.id) || /shulker_box$/.test(b.id) || /_toolbox$/.test(b.id));
 
 /** Blocks with a DirectBeltInputBehaviour (they refuse or take; they are never "empty" for an ejecting output). */
 function hasDirectInput(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {
@@ -228,9 +248,9 @@ function hasDirectInput(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {
   }
 }
 
-const shortId = (id: string) => id.replace(/^[^:]*:/, '');
+export const shortId = (id: string) => id.replace(/^[^:]*:/, '');
 /** Explain a line end on the node that could not hand items on (keeps an existing reason). */
-function blockedAt(ctx: FlowBuildCtx, node: number, id: string): void {
+export function blockedAt(ctx: FlowBuildCtx, node: number, id: string): void {
   ctx.nodes[node].reason ??= `output blocked by ${shortId(id)}`;
 }
 
@@ -291,12 +311,13 @@ export function takeFrom(ctx: FlowBuildCtx, node: number, to: number): void {
   else addEdge(ctx, outputOf(ctx, node), to);
 }
 
-/** `to` extracts from the inventory at `p`. */
+/** `to` extracts from the inventory at `p` (a solid block without an inventory gives nothing). */
 export function extractFrom(ctx: FlowBuildCtx, p: Vec3, to: number): void {
   const t = targetAt(ctx, p);
   if (t.t === 'node' && extractable(ctx.nodes[t.node], ctx.byPos.get(posKey(p)))) takeFrom(ctx, t.node, to);
-  else if (t.t === 'not_followed' || t.t === 'other') ctx.feeds.push({ node: to, pos: p, id: t.id });
-  else if (t.t === 'outside') addEdge(ctx, outsideNode(ctx, p, 'entry', ENTERS), to);
+  else if (t.t === 'not_followed' || (t.t === 'other' && hasInventory(ctx.byPos.get(posKey(p))))) {
+    ctx.feeds.push({ node: to, pos: p, id: t.id });
+  } else if (t.t === 'outside') addEdge(ctx, outsideNode(ctx, p, 'entry', ENTERS), to);
 }
 
 /** BeltBlockEntity.getMovementFacing (BeltBlockEntity.java:383-386): NEGATIVE iff (speed < 0) XOR (axis == X). */
@@ -451,7 +472,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     feeds: [], continues: [], warnings: [], blockReports,
     machineReports: new Map(report.machines.map((m) => [posKey(m.pos), m])),
     networks: new Map(report.networks.map((n) => [n.id, n])),
-    crusherAt: new Map(), outFedBy: new Map(), edgeKeys: new Set(), outsideNodes: new Map(),
+    crusherAt: new Map(), outFedBy: new Map(), chuteInput: new Map(), edgeKeys: new Set(), outsideNodes: new Map(),
   };
   const at = (p: Vec3) => byPos.get(posKey(p));
 
