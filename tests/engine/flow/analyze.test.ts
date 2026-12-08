@@ -135,6 +135,131 @@ describe('analyzeFlow: report details', () => {
   });
 });
 
+/** flow_tunnel_split's blocks, changed by `edit` (return undefined to drop a block). */
+const tunnelSplit = (edit: (b: B) => B | undefined, extra: B[] = [], size?: Vec3): Schematic => {
+  const f = fixtures.find((x) => x.name === 'flow_tunnel_split')!;
+  const blocks = f.spec.blocks.map((b) => edit({ ...b, pos: b.pos as Vec3 })).filter((b): b is B => b !== undefined);
+  return sch([...blocks, ...extra], size ?? (f.spec.size as Vec3));
+};
+const isPress = (b: B) => b.id === 'create:mechanical_press';
+
+describe('analyzeFlow: fix round 1', () => {
+  it('[I1] overflow split: both branches are on the path with an at-most rate, whatever one solution chose', () => {
+    // brass tunnel RANDOMIZE (overflow); andesite funnel 150/min; no presses: either side belt alone could take it all
+    const s = tunnelSplit((b) => {
+      if (isPress(b)) return undefined;
+      if (b.id === 'create:brass_tunnel') return { ...b, nbt: { ScrollValue: 5 } };
+      if (b.id === 'create:brass_belt_funnel') return { ...b, id: 'create:andesite_belt_funnel' };
+      return b;
+    });
+    const r = run(s);
+    const l = r.lines[0];
+    expect(l.atMost).toBe(150);
+    const belts = l.path.filter((p) => p.kind === 'belt').map((p) => p.pos);
+    expect(belts).toContainEqual([3, 0, 4]);
+    expect(belts).toContainEqual([3, 0, 2]);
+    for (const p of [[3, 0, 4], [3, 0, 7], [3, 0, 2], [3, 0, 0]] as Vec3[]) expect(rateAt(r, p)[0].itemsPerMin).toBe(150);
+    expect(l.path.filter((p) => p.kind === 'outside')).toHaveLength(2);
+  });
+
+  it('[I1] two-entry merge: both entries are on the path and get an at-most rate', () => {
+    // two chests with pushing belt funnels on segments 0 and 2 of one belt; a press at 64 RPM on segment 4
+    const s = sch([
+      ...belt([0, 1, 1], 7, 'east'), motor([0, 1, 0], 'south', -64),
+      { pos: [0, 2, 2], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [0, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'north', shape: 'pushing', powered: 'false' } },
+      { pos: [2, 2, 2], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [2, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'north', shape: 'pushing', powered: 'false' } },
+      { pos: [4, 3, 1], id: 'create:mechanical_press', props: { horizontal_facing: 'north' } }, motor([4, 3, 0], 'south', 64),
+    ], [7, 5, 3]);
+    const r = run(s);
+    expect(r.lines).toHaveLength(1);
+    const l = r.lines[0];
+    expect(l.atMost).toBe(38.71);
+    expect(l.path.filter((p) => p.id === 'minecraft:chest').map((p) => p.pos)).toEqual([[0, 2, 2], [2, 2, 2]]);
+    for (const p of [[0, 2, 1], [2, 2, 1], [0, 2, 2], [2, 2, 2]] as Vec3[]) expect(rateAt(r, p)[0].itemsPerMin).toBe(38.71);
+  });
+
+  it('[I2] a storage-fed limit inherits the assumptions of its supply', () => {
+    // A: chest → andesite funnel → belt → press (assumed, 38.71) → pulling funnel → chest X;
+    // B: chest X → brass belt funnel (9600) → belt → out of the structure: limited by X's supply
+    const s = sch([
+      ...belt([1, 1, 1], 5, 'east'), motor([1, 1, 0], 'south', -64),
+      { pos: [0, 2, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [1, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+      { pos: [3, 3, 1], id: 'create:mechanical_press', props: { horizontal_facing: 'north' } }, motor([3, 3, 0], 'south', 64),
+      { pos: [5, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'west', shape: 'retracted', powered: 'false' } },
+      { pos: [6, 2, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      ...belt([7, 1, 1], 3, 'east'), motor([7, 1, 0], 'south', -64),
+      { pos: [7, 2, 1], id: 'create:brass_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+    ], [10, 5, 3]);
+    const r = run(s);
+    expect(r.lines).toHaveLength(2);
+    const b = r.lines[1];
+    expect(b.atMost).toBe(38.71);
+    expect(b.assumed).toBe(true);
+    expect(b.limitedByBlocks).toEqual([{ id: 'minecraft:chest', pos: [6, 2, 1], capacity: 38.71, source: 'assumed' }]);
+  });
+
+  it('[I2] a storage-fed limit with a supply from the file stays file', () => {
+    const r = run(sch([
+      ...belt([1, 1, 1], 3, 'east'), motor([1, 1, 0], 'south', -64),
+      { pos: [0, 2, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [1, 2, 1], id: 'create:brass_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' }, nbt: { FilterAmount: 2 } },
+      { pos: [3, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'west', shape: 'retracted', powered: 'false' } },
+      { pos: [4, 2, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      ...belt([5, 1, 1], 3, 'east'), motor([5, 1, 0], 'south', -64),
+      { pos: [5, 2, 1], id: 'create:brass_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' }, nbt: { FilterAmount: 4 } },
+    ], [8, 4, 3]));
+    const b = r.lines[1];
+    expect(b.atMost).toBe(300);
+    expect(b.assumed).toBe(false);
+    expect(b.limitedByBlocks).toEqual([{ id: 'minecraft:chest', pos: [4, 2, 1], capacity: 300, source: 'file' }]);
+  });
+
+  it('[I3] reasons reach the report: a stopped belt', () => {
+    const s = sch([
+      ...belt([1, 0, 1], 3, 'east'), motor([1, 0, 0], 'south', 0),
+      { pos: [0, 1, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [1, 1, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+    ], [4, 2, 2]);
+    const l = run(s).lines[0];
+    expect(l.atMost).toBe(0);
+    expect(l.limitedByBlocks?.[0]).toMatchObject({ id: 'create:belt', capacity: 0, reason: 'not moving' });
+    expect(l.path.find((p) => p.kind === 'belt')?.reason).toBe('not moving');
+  });
+
+  it('[I3] reasons reach the report: a dead branch behind a fixed splitter leads nowhere', () => {
+    // the south side belt ends on a depot (no way on): SPLIT passes nothing
+    const s = tunnelSplit((b) => b, [{ pos: [3, 0, 8], id: 'create:depot' }], [5, 3, 9]);
+    const l = run(s).lines[0];
+    expect(l.atMost).toBe(0);
+    expect(l.limitedByBlocks).toEqual([{ id: 'create:belt', pos: [3, 0, 4], capacity: 10240, source: 'file', reason: 'leads nowhere' }]);
+    expect(l.limitedBy?.share).toEqual({ of: 2 });
+  });
+
+  it('[M4] a blocked belt end after a distributing brass tunnel gives no reason; after an andesite tunnel the belt waits', () => {
+    const brass = run(tunnelSplit((b) => b)).lines[0];
+    expect(brass.path.find((p) => p.kind === 'tunnel')?.reason).toBeUndefined();
+    expect(brass.path.find((p) => p.kind === 'belt' && p.pos[2] === 3)?.reason).toBeUndefined();
+    const andesite = run(tunnelSplit((b) => (b.id === 'create:brass_tunnel' ? { ...b, id: 'create:andesite_tunnel', nbt: undefined } : b))).lines[0];
+    expect(andesite.path.find((p) => p.kind === 'tunnel')?.reason).toBeUndefined();
+    expect(andesite.path.find((p) => p.kind === 'belt' && p.pos[2] === 3)?.reason).toBe('output blocked by stone');
+  });
+
+  it('[M5] no finite limit among followed blocks: atMost Infinity, no limiting blocks, no rates', () => {
+    // an open funnel facing out of the structure takes whatever comes in and puts it into the chest behind it
+    const r = run(sch([
+      { pos: [1, 0, 0], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [0, 0, 0], id: 'create:andesite_funnel', props: { facing: 'west', extracting: 'false', powered: 'false' } },
+    ], [2, 1, 1]));
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0].atMost).toBe(Infinity);
+    expect(r.lines[0].limitedByBlocks).toBeUndefined();
+    expect(r.blockRates).toEqual([]);
+  });
+});
+
 describe('roundRate', () => {
   it('snaps LP noise to integers, otherwise keeps 2 decimals', () => {
     expect(roundRate(150.0000000001)).toBe(150);

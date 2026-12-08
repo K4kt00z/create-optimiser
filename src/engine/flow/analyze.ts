@@ -12,19 +12,29 @@ import type { CapSource, FlowGraph, FlowKind } from './types';
  * (the UI formats further). Infinity stays Infinity.
  */
 
-export interface FlowPathStep { kind: FlowKind; id: string; pos: Vec3 }
-export interface LimitingBlock { id: string; pos: Vec3; capacity: number; source: CapSource }
+/** `reason`: the node's reason, if any (e.g. 'not moving', 'leads nowhere', 'output blocked by stone'). */
+export interface FlowPathStep { kind: FlowKind; id: string; pos: Vec3; reason?: string }
+export interface LimitingBlock { id: string; pos: Vec3; capacity: number; source: CapSource; reason?: string }
 
-export interface FlowLine extends Omit<LineResult, 'flows'> {
+export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies'> {
   /**
-   * Display order: the line's nodes carrying flow (all of them when it carries none or is not analysed) plus the cut
-   * storages it empties or fills, in topological order along the graph's edges (ties: lowest node id; a cycle is
-   * broken at its lowest remaining node). One step per node, at its first block.
+   * `atMost`: at most this many items/min. null = not analysed (a loop); Infinity = no finite limit among the followed
+   * blocks (e.g. items entering from outside straight into a chest).
+   */
+  atMost: number | null;
+  /**
+   * The line's nodes that can carry flow — reachable from a supply (entry, feed, storage with a supply > 0) and able
+   * to reach an exit (exit storage/outside, not-followed continuation, a storage another line empties), both through
+   * nodes with capacity > 0 — plus the storages between lines it takes from or fills. Every node when none can carry
+   * flow, the line delivers 0 or is not analysed. Topological order along the graph's edges (ties: lowest node id; a
+   * cycle is broken at its lowest remaining node). One step per node, at its first block (for a chute run: where
+   * items enter it).
    */
   path: FlowPathStep[];
   /**
-   * `limitedBy.nodes` resolved to blocks (the node's first block). capacity = the node's capacity; a storage-fed
-   * entry (a cut storage, capacity Infinity on the node) shows the supply instead (`limitedBy.combined`).
+   * `limitedBy.nodes` resolved to blocks (the node's first block). capacity = the node's capacity; source = the
+   * node's. A storage between lines (capacity Infinity on the node) shows its supply instead, with source 'assumed'
+   * when that supply rests on assumptions, else 'file'.
    */
   limitedByBlocks?: LimitingBlock[];
 }
@@ -32,9 +42,11 @@ export interface FlowLine extends Omit<LineResult, 'flows'> {
 export interface FlowReport {
   lines: FlowLine[];
   /**
-   * Flow through each block in the line's solution, items/min: every block of every line node (multi-block belt
-   * ranges, double chests and vaults give one entry per block). Not included: outside nodes (no block), cut storages
-   * between lines (they belong to no line), lines not analysed or with an unbounded value.
+   * At most this many items/min through each block: min(node capacity, line atMost) for every block of every line
+   * node that can carry flow (see FlowLine.path), 0 for the others or when the line delivers 0. An upper bound, not
+   * one particular solution (an overflow split or a merge can share the line's flow in many ways). Multi-block
+   * nodes (belt ranges, double chests, vaults) give one entry per block. Not included: outside nodes (no block),
+   * storages between lines (they belong to no line), lines not analysed, unbounded rates.
    */
   blockRates: { pos: Vec3; line: number; itemsPerMin: number }[];
   warnings: Warning[];
@@ -48,34 +60,37 @@ export function roundRate(v: number): number {
   return r === 0 ? 0 : r;
 }
 
-const FLOW_EPS = 1e-9;
-
 export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
   const g = buildFlowGraph(s, report);
   const results = solveFlow(g);
   const blockRates: FlowReport['blockRates'] = [];
   const lines = results.map((r): FlowLine => {
-    const { flows, ...rest } = r;
+    const { flows: _flows, supplies, ...rest } = r;
+    const carry = r.atMost === null || r.atMost === 0 ? new Set<number>() : carriers(g, r);
     const line: FlowLine = {
       ...rest,
       atMost: r.atMost === null ? null : roundRate(r.atMost),
       otherLimits: r.otherLimits.map(roundLimit),
-      path: pathOf(g, r),
+      path: pathOf(g, r, carry),
     };
     if (r.limitedBy) {
       line.limitedBy = roundLimit(r.limitedBy);
       line.limitedByBlocks = r.limitedBy.nodes.map((i) => {
         const n = g.nodes[i];
-        const cap = n.kind === 'storage' && !Number.isFinite(n.capacity) ? r.limitedBy!.combined : n.capacity;
-        return { id: n.blockId, pos: n.blocks[0], capacity: roundRate(cap), source: n.source };
+        const sup = supplies?.find((x) => x.storage === i);
+        const b: LimitingBlock = sup
+          ? { id: n.blockId, pos: n.blocks[0], capacity: roundRate(sup.atMost), source: sup.assumed ? 'assumed' : 'file' }
+          : { id: n.blockId, pos: n.blocks[0], capacity: roundRate(n.capacity), source: n.source };
+        if (n.reason) b.reason = n.reason;
+        return b;
       });
     } else delete line.limitedBy;
     if (r.fedFrom) line.fedFrom = { ...r.fedFrom, atMost: roundRate(r.fedFrom.atMost) };
     else delete line.fedFrom;
-    if (flows) {
+    if (r.atMost !== null) {
       for (const i of r.nodes) {
         const n = g.nodes[i];
-        const f = flows.get(i) ?? 0;
+        const f = carry.has(i) ? Math.min(n.capacity, r.atMost) : 0;
         if (n.kind === 'outside' || !Number.isFinite(f)) continue;
         const itemsPerMin = roundRate(f);
         for (const pos of n.blocks) blockRates.push({ pos, line: r.id, itemsPerMin });
@@ -88,18 +103,46 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
 
 const roundLimit = <T extends { combined: number }>(l: T): T => ({ ...l, combined: roundRate(l.combined) });
 
-/** See FlowLine.path. */
-function pathOf(g: FlowGraph, r: LineResult): FlowPathStep[] {
-  const carries = (i: number) => (r.flows?.get(i) ?? 0) > FLOW_EPS;
-  const anyFlow = r.flows !== undefined && r.nodes.some(carries);
-  const set = new Set<number>(anyFlow ? r.nodes.filter(carries) : r.nodes);
-  // Cut storages next to the line (they are not line nodes): those the solution moves items through, or all.
+/** Nodes of line `r` that can carry flow, plus the storages between lines it can take from or fill (see FlowLine.path). */
+function carriers(g: FlowGraph, r: LineResult): Set<number> {
   const inLine = new Set(r.nodes);
-  for (const i of r.nodes) {
-    for (const w of [...g.out[i], ...g.in[i]]) {
-      if (inLine.has(w) || g.nodes[w].kind !== 'storage') continue;
-      if (!anyFlow || carries(w)) set.add(w);
+  const supply = new Map((r.supplies ?? []).map((x) => [x.storage, x.atMost]));
+  const entries = new Set(g.entries);
+  const feeds = new Set(g.feeds.map((f) => f.node));
+  const conts = new Set(g.continues.map((c) => c.node));
+  const ok = (i: number) => inLine.has(i) && g.nodes[i].capacity > 0;
+  const between = (i: number) => !inLine.has(i) && g.nodes[i].kind === 'storage';
+  const bfs = (seeds: number[], next: (v: number) => number[], stop: (w: number) => boolean): Set<number> => {
+    const seen = new Set(seeds);
+    const q = [...seeds];
+    for (let k = 0; k < q.length; k++) {
+      for (const w of next(q[k])) {
+        if (seen.has(w)) continue;
+        if (ok(w)) { seen.add(w); q.push(w); } else if (stop(w)) seen.add(w);
+      }
     }
+    return seen;
+  };
+  const sources = [
+    ...r.nodes.filter((i) => ok(i) && (entries.has(i) || feeds.has(i))),
+    ...[...supply].filter(([, a]) => a > 0).map(([c]) => c),
+  ];
+  const fwd = bfs(sources, (v) => g.out[v], between);
+  const isExit = (i: number) => conts.has(i) ||
+    ((g.nodes[i].kind === 'storage' || g.nodes[i].kind === 'outside') && g.out[i].length === 0 && g.in[i].length > 0);
+  const filled = [...new Set(r.nodes.flatMap((i) => g.out[i]).filter(between))];
+  const exits = [...r.nodes.filter((i) => ok(i) && isExit(i)), ...filled];
+  const bwd = bfs(exits, (v) => g.in[v], (w) => between(w) && (supply.get(w) ?? 0) > 0);
+  return new Set([...fwd].filter((i) => bwd.has(i)));
+}
+
+/** See FlowLine.path; `carry` = carriers (empty: every node and adjacent storage). */
+function pathOf(g: FlowGraph, r: LineResult, carry: Set<number>): FlowPathStep[] {
+  const inLine = new Set(r.nodes);
+  let set = carry;
+  if (set.size === 0) {
+    set = new Set(r.nodes);
+    for (const i of r.nodes) for (const w of [...g.out[i], ...g.in[i]]) if (!inLine.has(w) && g.nodes[w].kind === 'storage') set.add(w);
   }
   const ids = [...set].sort((a, b) => a - b);
   const indeg = new Map<number, number>(ids.map((i) => [i, 0]));
@@ -127,7 +170,12 @@ function pathOf(g: FlowGraph, r: LineResult): FlowPathStep[] {
       if (d === 0 && !done.has(w)) heap.push(w);
     }
   }
-  return order.map((i) => ({ kind: g.nodes[i].kind, id: g.nodes[i].blockId, pos: g.nodes[i].blocks[0] }));
+  return order.map((i) => {
+    const n = g.nodes[i];
+    const step: FlowPathStep = { kind: n.kind, id: n.blockId, pos: n.blocks[0] };
+    if (n.reason) step.reason = n.reason;
+    return step;
+  });
 }
 
 class MinHeap {
