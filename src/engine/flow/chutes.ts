@@ -87,7 +87,8 @@ export function addChuteEdges(ctx: FlowBuildCtx): void {
     const c = run[0];
     const reason = paused(c) ? 'powered (paused)' : undefined;
     const node = addNode(ctx, {
-      kind: 'chute', blockId: c.b.id, blocks: run.map((x) => x.b.pos), capacity: reason ? 0 : chuteCapacity(c.motion),
+      // blocks in travel order: the block where items enter the run first
+      kind: 'chute', blockId: c.b.id, blocks: (c.motion > 0 ? [...run].reverse() : run).map((x) => x.b.pos), capacity: reason ? 0 : chuteCapacity(c.motion),
       source: run.some((x) => x.assumed) ? 'assumed' : 'file', split: 'overflow', ...(reason ? { reason } : {}),
     });
     for (const x of run) x.node = node;

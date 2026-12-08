@@ -905,7 +905,16 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
       if (k + 1 < ranges.length) {
         if (flowing) addEdge(ctx, head, nodes[k + 1]);
         else if (fedBy) ctx.feeds.push({ node: nodes[k + 1], pos: fedBy.pos, id: fedBy.id });
-      } else if (flowing) insertInto(ctx, head, next, mv, 'belt');
+      } else if (flowing) {
+        // A blocked belt end after a tunnel: a distributing brass tunnel just has no forward output (its sides take the
+        // items), so no reason; otherwise (andesite tunnel, plain brass tunnel) the belt range is what waits.
+        const hn = ctx.nodes[head];
+        if (hn.kind !== 'tunnel') insertInto(ctx, head, next, mv, 'belt');
+        else {
+          const distributing = hn.blockId === BRASS_TUNNEL && tunnelSideOutputs.some((t) => t.from === head);
+          resolveInsert(ctx, { ...fromSink(ctx, head), blocked: (id) => { if (!distributing) blockedAt(ctx, nodes[k], id); } }, next, mv, 'belt');
+        }
+      }
       // A deployer/spout on the last segment takes the items over; whatever the belt end hands on to is fed by it.
       else if (fedBy) resolveInsert(ctx, fedSink(ctx, fedBy), next, mv, 'belt');
     }

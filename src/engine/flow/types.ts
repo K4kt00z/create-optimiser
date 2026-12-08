@@ -7,6 +7,7 @@ export interface FlowNode {
   id: number;
   kind: FlowKind;
   blockId: string;
+  /** member blocks; a chute run lists them in travel order (where items enter first) */
   blocks: Vec3[];
   /** items/min; Infinity = no limit */
   capacity: number;

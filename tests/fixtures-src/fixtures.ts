@@ -387,7 +387,7 @@ export const fixtures: Fixture[] = [
     expected: {
       flow: {
         lines: [{
-          atMost: 1920, limitedBy: [{ id: 'create:chute', pos: [4, 4, 1] }], assumed: false, partial: [],
+          atMost: 1920, limitedBy: [{ id: 'create:chute', pos: [4, 2, 1] }], assumed: false, partial: [],
           path: ['minecraft:chest', 'create:brass_belt_funnel', 'create:belt', 'create:andesite_belt_funnel', 'create:chute', 'minecraft:chest'],
         }],
       },
