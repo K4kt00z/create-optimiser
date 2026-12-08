@@ -16,7 +16,8 @@ import type { FlowGraph } from './types';
  * and, at every fixed-share node with k outputs (continues count as outputs), equal flow on each output. Without
  * fixed-share nodes this is a plain max-flow (Dinic); with them a linear program (lp.ts). A fixed splitter with a
  * blocked branch therefore passes nothing: the v3a spec model (Create itself skips outputs that do not accept), so such
- * a line is marked `assumed`.
+ * a line is marked `assumed`, and when nothing else limits it the dead branch's first node is the limiting group
+ * (combined = the line's value, share = k); solveFlow gives that node the reason 'leads nowhere' if it has none.
  *
  * Storage supply: what one joint flow problem over everything upstream of a cut storage X can deliver into X (all
  * upstream lines together; other cut storages pass items on and may keep them; every exit may take items; objective =
@@ -383,7 +384,8 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     for (const c of [...empties[l]].sort((a, b) => a - b)) {
       const amount = supply(c);
       const from = fillers.get(c) ?? [];
-      fedFrom ??= { storage: pos(c), line: from[0], lines: from, atMost: amount };
+      // Only storages with a filling line (a storage filled straight from another storage has none).
+      if (from.length > 0) fedFrom ??= { storage: pos(c), line: from[0], lines: from, atMost: amount };
       entryIdx.set(c, node.length); node.push(c); caps.push(amount);
     }
     const links: [number, number][] = [];
@@ -410,7 +412,15 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       if (gr.share) limit.share = { of: gr.share };
       return { limit, elems: gr.elems };
     };
-    const first = limitOf(main, caps);
+    const dead = deadBranches(net, caps);
+    let first = limitOf(main, caps);
+    // A dead branch carries no flow, so nothing saturates: name the branch's first node (lowest splitter, then branch).
+    if (!first.limit && main.value !== Infinity && dead.length > 0) {
+      const [a, b] = dead[0];
+      const nb = g.nodes[node[b]];
+      nb.reason ??= 'leads nowhere';
+      first = { limit: { nodes: [node[b]], combined: main.value, share: { of: net.fixedK[a] } }, elems: [b] };
+    }
     const otherLimits: Limit[] = [];
     let cur = caps;
     let lifted = first.elems;
@@ -425,13 +435,16 @@ export function solveFlow(g: FlowGraph): LineResult[] {
 
     const limitSet = new Set(first.limit?.nodes ?? []);
     const assumed = nodes.some((i, e) => g.nodes[i].source === 'assumed' &&
-      ((main.value !== Infinity && main.flow[e] > tol(0)) || limitSet.has(i))) || hasDeadBranch(net, caps);
+      ((main.value !== Infinity && main.flow[e] > tol(0)) || limitSet.has(i))) || dead.length > 0;
     return { id: l, nodes, atMost: main.value, limitedBy: first.limit, otherLimits, partial, fedFrom, ifFedFully, assumed };
   });
 }
 
-/** A fixed-share element with a branch from which no sink can be reached through elements with capacity > 0. */
-function hasDeadBranch(net: Net, caps: number[]): boolean {
+/**
+ * Dead branches [fixed element, branch element]: no sink can be reached from the branch through elements with
+ * capacity > 0. Sorted by splitter, then branch.
+ */
+function deadBranches(net: Net, caps: number[]): [number, number][] {
   const k = caps.length;
   const rin: number[][] = caps.map(() => []);
   for (const [a, b] of net.links) rin[b].push(a);
@@ -439,7 +452,7 @@ function hasDeadBranch(net: Net, caps: number[]): boolean {
   const q: number[] = [];
   for (const t of net.sinks) if (caps[t] > EPS) { drains[t] = 1; q.push(t); }
   for (let i = 0; i < q.length; i++) for (const p of rin[q[i]]) if (!drains[p] && caps[p] > EPS) { drains[p] = 1; q.push(p); }
-  return net.links.some(([a, b]) => net.fixedK[a] > 0 && !drains[b]);
+  return net.links.filter(([a, b]) => net.fixedK[a] > 0 && !drains[b]).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
 }
 
 /** Lowest node id on a cycle found within line `l`, if any (iterative DFS). */

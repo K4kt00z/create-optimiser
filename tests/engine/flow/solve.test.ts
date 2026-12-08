@@ -143,6 +143,25 @@ describe('solveFlow', () => {
     const l = only(solveFlow(g));
     expect(l.atMost).toBe(0);
     expect(l.assumed).toBe(true);
+    expect(l.limitedBy).toEqual({ nodes: [4], combined: 0, share: { of: 2 } });
+    expect(g.nodes[4].reason).toBe('output blocked'); // an existing reason is kept
+  });
+
+  it('a dead branch without a reason is named and gets "leads nowhere"', () => {
+    // entry → 50 → fixed splitter → (exit | 10 belt that leads nowhere)
+    const g = graph([S, { cap: 50 }, { kind: 'tunnel', split: 'fixed' }, S, { cap: 10 }], [[0, 1], [1, 2], [2, 3], [2, 4]]);
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBe(0);
+    expect(l.limitedBy).toEqual({ nodes: [4], combined: 0, share: { of: 2 } });
+    expect(g.nodes[4].reason).toBe('leads nowhere');
+  });
+
+  it('a storage filled only from another storage: no fedFrom without a filling line', () => {
+    // chest 1 fills chest 2 directly (storage → storage); chest 2 → 40 belt → exit. Chest 1 is fed by line 0.
+    const r = solveFlow(graph([S, S, S, { cap: 40 }, S, { cap: 30 }], [[0, 5], [5, 1], [1, 2], [2, 3], [3, 4]]));
+    const b = r.find((l) => l.nodes.includes(3))!;
+    expect(b.fedFrom).toBeUndefined();
+    expect(b.atMost).toBe(30);
   });
 
   it('agrees with plain max-flow when a 1-way fixed node is inserted (LP vs Dinic)', () => {
