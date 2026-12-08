@@ -39,7 +39,7 @@ export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies' | 'other
   /**
    * `limitedBy.nodes` resolved to blocks (the node's first block). capacity = the node's capacity; source = the
    * node's. A storage between lines (capacity Infinity on the node) shows its supply instead, with source 'assumed'
-   * when that supply rests on assumptions, else 'file'.
+   * when that supply rests on assumptions, else the source of what limits the supply ('default_config' or 'file').
    */
   limitedByBlocks?: LimitingBlock[];
   /**
@@ -91,7 +91,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
       const n = g.nodes[i];
       const sup = supplies?.find((x) => x.storage === i);
       const b: LimitingBlock = sup
-        ? { id: n.blockId, pos: n.blocks[0], capacity: roundRate(fromFollowed ? sup.followed : sup.atMost), source: sup.assumed ? 'assumed' : 'file' }
+        ? { id: n.blockId, pos: n.blocks[0], capacity: roundRate(fromFollowed ? sup.followed : sup.atMost), source: sup.source }
         : { id: n.blockId, pos: n.blocks[0], capacity: roundRate(n.capacity), source: n.source };
       if (n.reason) b.reason = n.reason;
       return b;

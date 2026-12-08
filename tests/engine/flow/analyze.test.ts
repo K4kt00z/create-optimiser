@@ -100,6 +100,17 @@ describe('analyzeFlow: final review probes', () => {
     expect(flowHeadline(l)).toBe('At most 0 items/min — mechanical arm at 2, 1, 2: no valid deposit point');
   });
 
+  it('a storage between lines shows the source of what limits its supply', () => {
+    // chest A → andesite belt funnel (150/min, default config) → belt → chest X → brass belt funnel → belt → chest B
+    const r = run(sch([
+      ...belt([1, 0, 1], 3, 'east'), motor([1, 0, 0], 'south', -64),
+      chest([0, 1, 1]), bf([1, 1, 1], 'east'), bf([3, 1, 1], 'west'), chest([4, 1, 1]),
+      bf([5, 1, 1], 'east', true), ...belt([5, 0, 1], 3, 'east'), motor([5, 0, 0], 'south', -64), bf([7, 1, 1], 'west'), chest([8, 1, 1]),
+    ], [10, 3, 3]));
+    const b = r.lines.find((l) => l.fedFrom)!;
+    expect(b.limitedByBlocks).toEqual([{ id: 'minecraft:chest', pos: [4, 1, 1], capacity: 150, source: 'default_config' }]);
+  });
+
   it('brass SPLIT skips a full side (overflow); FORCED_SPLIT waits for it (fixed)', () => {
     // one side belt ends in stone (dead), the other leaves the structure; forward is blocked by stone
     const dead = (mode: number): B[] => [

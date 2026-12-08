@@ -349,3 +349,12 @@ describe('solveFlow — storage chains and fixed shares', () => {
     expect(l.limitedBy).toEqual({ nodes: [5], combined: 15 });
   });
 });
+
+describe('solveFlow — storage supply source', () => {
+  it('a storage cycle upstream of a storage does not recurse forever', () => {
+    // 0 → 5 → Y(2) ⇄ Z(3) (through belts 4 and 6); Y → 7 (cap 1) → X(8) → 9 (100) → 10
+    const r = solveFlow(graph([S, { cap: 5 }, S, S, { cap: 50 }, {}, { cap: 50 }, { cap: 1 }, S, { cap: 100 }, S],
+      [[0, 1], [1, 2], [2, 4], [4, 3], [3, 6], [6, 2], [2, 7], [7, 8], [8, 9], [9, 10]]));
+    expect(r.length).toBeGreaterThan(0);
+  });
+});
