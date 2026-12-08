@@ -18,7 +18,7 @@
     return s ? { id: s.id, pos: s.pos, block: undefined, net: undefined } : undefined;
   });
 
-  // Item rates once item flow has been computed (Item flow tab or flow 3D mode shown).
+  // Item rates: selecting a block wants item flow (see select), so they appear once it is computed.
   const items = $derived(app.flow && app.selected ? blockRateTexts(app.flow, posKey, app.selected) : []);
 </script>
 

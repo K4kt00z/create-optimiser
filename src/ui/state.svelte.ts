@@ -49,7 +49,7 @@ export const app: AppState = {
 
 /**
  * Item flow is computed lazily (analyzeFlow takes ~200 ms on huge builds): from the first time the Item flow tab or
- * the flow 3D mode is shown, and for every report after that. Call from an effect.
+ * the flow 3D mode is shown or a block is selected, and for every report after that.
  */
 export function wantFlow(): void {
   flowWanted = true;
@@ -140,6 +140,8 @@ export function setManualCranks(on: boolean): void {
   rerun();
 }
 
+/** Selects a block (posKey); a selection also wants item flow, so the selection panel can show the block's rate. */
 export function select(key?: string): void {
   app.selected = key;
+  if (key !== undefined) wantFlow();
 }
