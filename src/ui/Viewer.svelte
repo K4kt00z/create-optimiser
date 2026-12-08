@@ -116,10 +116,14 @@
       <li><i class="outline"></i>bottleneck</li>
     </ul>
   {/if}
-  {#if mode === 'flow' && app.flow}
+  {#if mode === 'flow' && app.flowError}
+    <p class="legend error" role="alert">{app.flowError}</p>
+  {:else if mode === 'flow' && app.flow}
     {@const lines = app.flow.lines}
     <ul class="legend" aria-label="Item flow colours">
-      {#each lines.slice(0, LEGEND_LINES) as l (l.id)}<li><i style="background:{lineColour(l.id)}"></i>{lineLabel(l.id)}</li>{/each}
+      {#each lines.slice(0, LEGEND_LINES) as l (l.id)}
+        <li>{#if l.atMost === null}<i class="none"></i>{lineLabel(l.id)} (not analysed){:else}<i style="background:{lineColour(l.id)}"></i>{lineLabel(l.id)}{/if}</li>
+      {/each}
       {#if lines.length > LEGEND_LINES}<li>{lines.length - LEGEND_LINES} more lines</li>{/if}
       {#if lines.length === 0}<li>No item lines</li>{:else}<li><i class="outline"></i>limiting block</li>{/if}
     </ul>
@@ -137,6 +141,8 @@
   .modes button:focus-visible { outline: 2px solid #26c; outline-offset: -2px; }
   .legend { position: absolute; bottom: 0.5rem; left: 0.5rem; margin: 0; padding: 0.3rem 0.5rem; list-style: none; display: flex; flex-wrap: wrap; gap: 0.6rem; font-size: 0.75rem; background: rgba(255, 255, 255, 0.85); border-radius: 4px; z-index: 1; }
   .legend i { display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.25rem; vertical-align: -0.1rem; border-radius: 2px; }
+  .legend i.none { background: #8a8f96; opacity: 0.35; }
+  .legend.error { color: #a00; }
   .legend i.outline { border: 2px solid #f2c200; box-sizing: border-box; }
   .fail { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #667; }
 </style>
