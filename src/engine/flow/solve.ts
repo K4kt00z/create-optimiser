@@ -64,6 +64,11 @@ export interface LineResult {
   /** true when the line's only supply is not-followed feeds */
   ifFedFully: boolean;
   assumed: boolean;
+  /**
+   * Flow through each element of the line's main solution, items/min, by node id: the line's nodes and the cut
+   * storages it fills or empties. Absent when the line is not analysed or its value is Infinity.
+   */
+  flows?: Map<number, number>;
 }
 
 const EPS = 1e-9;
@@ -436,7 +441,9 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     const limitSet = new Set(first.limit?.nodes ?? []);
     const assumed = nodes.some((i, e) => g.nodes[i].source === 'assumed' &&
       ((main.value !== Infinity && main.flow[e] > tol(0)) || limitSet.has(i))) || dead.length > 0;
-    return { id: l, nodes, atMost: main.value, limitedBy: first.limit, otherLimits, partial, fedFrom, ifFedFully, assumed };
+    const res: LineResult = { id: l, nodes, atMost: main.value, limitedBy: first.limit, otherLimits, partial, fedFrom, ifFedFully, assumed };
+    if (Number.isFinite(main.value)) res.flows = new Map(node.map((v, e) => [v, Math.max(0, main.flow[e])]));
+    return res;
   });
 }
 
