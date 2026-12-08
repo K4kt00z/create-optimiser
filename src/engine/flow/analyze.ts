@@ -19,7 +19,7 @@ export interface LimitingBlock { id: string; pos: Vec3; capacity: number; source
 /** An other limit with its nodes resolved to blocks (each node's first block), for display. */
 export type OtherLimit = Limit & { blocks: { id: string; pos: Vec3 }[] };
 
-export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies' | 'otherLimits'> {
+export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies' | 'otherLimits' | 'followed'> {
   /** up to 3, see LineResult.otherLimits; `blocks` = the nodes' first blocks */
   otherLimits: OtherLimit[];
   /**
@@ -42,6 +42,11 @@ export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies' | 'other
    * when that supply rests on assumptions, else 'file'.
    */
   limitedByBlocks?: LimitingBlock[];
+  /**
+   * See LineResult.followed: the bound from followed sources alone when not-followed feeds raise `atMost` (then
+   * `ifFedFully` is true). A storage between lines shows its supply without feeds.
+   */
+  followed?: { atMost: number; limitedBy?: Limit; limitedByBlocks?: LimitingBlock[] };
 }
 
 export interface FlowReport {
@@ -51,9 +56,10 @@ export interface FlowReport {
    * node that can carry flow (see FlowLine.path), 0 for the others or when the line delivers 0. An upper bound, not
    * one particular solution (an overflow split or a merge can share the line's flow in many ways). Multi-block
    * nodes (belt ranges, double chests, vaults) give one entry per block. Not included: outside nodes (no block),
-   * storages between lines (they belong to no line), lines not analysed, unbounded rates.
+   * storages between lines (they belong to no line), lines not analysed, unbounded rates. `ifFedFully`: the line's
+   * bound counts on not-followed feeds (FlowLine.ifFedFully).
    */
-  blockRates: { pos: Vec3; line: number; itemsPerMin: number }[];
+  blockRates: { pos: Vec3; line: number; itemsPerMin: number; ifFedFully?: true }[];
   warnings: Warning[];
 }
 
@@ -70,7 +76,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
   const results = solveFlow(g);
   const blockRates: FlowReport['blockRates'] = [];
   const lines = results.map((r): FlowLine => {
-    const { flows: _flows, supplies, ...rest } = r;
+    const { flows: _flows, supplies, followed, ...rest } = r;
     const carry = r.atMost === null || r.atMost === 0 ? new Set<number>() : carriers(g, r);
     const line: FlowLine = {
       ...rest,
@@ -81,18 +87,26 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
       })),
       path: pathOf(g, r, carry),
     };
+    const blocksOf = (lim: Limit, fromFollowed: boolean) => lim.nodes.map((i) => {
+      const n = g.nodes[i];
+      const sup = supplies?.find((x) => x.storage === i);
+      const b: LimitingBlock = sup
+        ? { id: n.blockId, pos: n.blocks[0], capacity: roundRate(fromFollowed ? sup.followed : sup.atMost), source: sup.assumed ? 'assumed' : 'file' }
+        : { id: n.blockId, pos: n.blocks[0], capacity: roundRate(n.capacity), source: n.source };
+      if (n.reason) b.reason = n.reason;
+      return b;
+    });
     if (r.limitedBy) {
       line.limitedBy = roundLimit(r.limitedBy);
-      line.limitedByBlocks = r.limitedBy.nodes.map((i) => {
-        const n = g.nodes[i];
-        const sup = supplies?.find((x) => x.storage === i);
-        const b: LimitingBlock = sup
-          ? { id: n.blockId, pos: n.blocks[0], capacity: roundRate(sup.atMost), source: sup.assumed ? 'assumed' : 'file' }
-          : { id: n.blockId, pos: n.blocks[0], capacity: roundRate(n.capacity), source: n.source };
-        if (n.reason) b.reason = n.reason;
-        return b;
-      });
+      line.limitedByBlocks = blocksOf(r.limitedBy, false);
     } else delete line.limitedBy;
+    if (followed) {
+      line.followed = { atMost: roundRate(followed.atMost) };
+      if (followed.limitedBy) {
+        line.followed.limitedBy = roundLimit(followed.limitedBy);
+        line.followed.limitedByBlocks = blocksOf(followed.limitedBy, true);
+      }
+    }
     if (r.fedFrom) line.fedFrom = { ...r.fedFrom, atMost: roundRate(r.fedFrom.atMost) };
     else delete line.fedFrom;
     if (r.atMost !== null) {
@@ -101,7 +115,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
         const f = carry.has(i) ? Math.min(n.capacity, r.atMost) : 0;
         if (n.kind === 'outside' || !Number.isFinite(f)) continue;
         const itemsPerMin = roundRate(f);
-        for (const pos of n.blocks) blockRates.push({ pos, line: r.id, itemsPerMin });
+        for (const pos of n.blocks) blockRates.push({ pos, line: r.id, itemsPerMin, ...(r.ifFedFully ? { ifFedFully: true as const } : {}) });
       }
     }
     return line;

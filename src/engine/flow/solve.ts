@@ -65,8 +65,16 @@ export interface LineResult {
   partial: { kind: 'continues' | 'fed_by' | 'loop'; pos: Vec3; id: string }[];
   /** first (lowest id) storage the line empties: `line` = its first filling line, `lines` = all of them */
   fedFrom?: { storage: Vec3; line: number; lines: number[]; atMost: number };
-  /** true when the line's only supply is not-followed feeds */
+  /**
+   * true when `atMost` counts on not-followed feeds (taken as unlimited supply): the line's only supply is feeds, or
+   * feeds (on the line or upstream of a storage it empties) raise its bound above what followed sources give.
+   */
   ifFedFully: boolean;
+  /**
+   * When feeds raise the bound of a line that also has followed sources (entries, storages it empties): the bound from
+   * followed sources alone (feeds give nothing, storages give their followed supply) and its limiting group.
+   */
+  followed?: { atMost: number; limitedBy?: Limit };
   assumed: boolean;
   /**
    * Flow through each element of the line's main solution, items/min, by node id: the line's nodes and the cut
@@ -77,10 +85,11 @@ export interface LineResult {
    * Cut storages the line empties, ascending: the joint supply there (its entry cap) and whether that supply rests on
    * assumptions (an assumed node upstream carries flow or limits it, or a fixed splitter there has a dead branch).
    */
-  supplies?: { storage: number; atMost: number; assumed: boolean }[];
+  supplies?: { storage: number; atMost: number; assumed: boolean; followed: number }[];
 }
 
-interface Supply { value: number; assumed: boolean }
+/** `followed`: the supply without not-followed feeds (≤ value) */
+interface Supply { value: number; assumed: boolean; followed: number }
 
 const EPS = 1e-9;
 const tol = (c: number) => (Number.isFinite(c) ? 1e-7 * (1 + Math.abs(c)) : 0);
@@ -412,7 +421,11 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       ? U.some(isAssumed)
       : U.some((v, i) => isAssumed(v) && sol.flow[i] > tol(0)) ||
         limitGroup(net, caps, sol).elems.some((e) => isAssumed(U[e])) || deadBranches(net, caps).length > 0;
-    const res = { value: sol.value, assumed };
+    let followed = sol.value;
+    if (U.some((v) => feedsOf.has(v))) {
+      followed = solveNet({ ...net, sources: U.filter((v) => entrySet.has(v)).map((v) => el.get(v)!) }, caps).value;
+    }
+    const res = { value: sol.value, assumed, followed };
     supplies.set(x, res);
     return res;
   };
@@ -448,7 +461,7 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     for (const c of [...empties[l]].sort((a, b) => a - b)) {
       const sup = supply(c);
       const amount = sup.value;
-      supplied.push({ storage: c, atMost: amount, assumed: sup.assumed });
+      supplied.push({ storage: c, atMost: amount, assumed: sup.assumed, followed: sup.followed });
       const from = fillers.get(c) ?? [];
       // Only storages with a filling line (a storage filled straight from another storage has none).
       if (from.length > 0) fedFrom ??= { storage: pos(c), line: from[0], lines: from, atMost: amount };
@@ -473,9 +486,9 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     };
 
     const main = solveNet(net, caps);
-    const limitOf = (sol: Sol, c: number[]): { limit?: Limit; elems: number[] } => {
+    const limitOf = (sol: Sol, c: number[], n: Net = net): { limit?: Limit; elems: number[] } => {
       if (sol.value === Infinity) return { elems: [] };
-      const gr = limitGroup(net, c, sol);
+      const gr = limitGroup(n, c, sol);
       if (gr.elems.length === 0) return { elems: [] };
       const limit: Limit = { nodes: gr.elems.map((e) => node[e]).sort((a, b) => a - b), combined: sol.value };
       if (gr.share) limit.share = gr.share;
@@ -509,7 +522,27 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       (limitSet.has(x.storage) || (main.value !== Infinity && main.flow[entryIdx.get(x.storage)!] > tol(0))));
     const assumed = nodes.some((i, e) => g.nodes[i].source === 'assumed' &&
       ((main.value !== Infinity && main.flow[e] > tol(0)) || limitSet.has(i))) || dead.length > 0 || assumedSupply;
-    const res: LineResult = { id: l, nodes, atMost: main.value, limitedBy: first.limit, otherLimits, partial, fedFrom, ifFedFully, assumed };
+    // Feeds count as unlimited supply: re-solve from followed sources alone; if that is lower, the bound is "if fed fully".
+    let fedFully = ifFedFully;
+    let followed: LineResult['followed'];
+    const feedSupply = supplied.some((x) => x.followed < x.atMost - tol(x.atMost));
+    if ((nodes.some((i) => feedsOf.has(i)) || feedSupply) && main.value > tol(0)) {
+      const fNet: Net = { ...net, sources: [...nodes.filter((i) => entrySet.has(i)).map((i) => idx.get(i)!), ...entryIdx.values()] };
+      const fCaps = caps.slice();
+      for (const x of supplied) fCaps[entryIdx.get(x.storage)!] = x.followed;
+      const fSol = solveNet(fNet, fCaps);
+      if (fSol.value < main.value - tol(main.value)) {
+        fedFully = true;
+        if (fNet.sources.length > 0) {
+          const fl = limitOf(fSol, fCaps, fNet).limit;
+          followed = { atMost: fSol.value, ...(fl ? { limitedBy: fl } : {}) };
+        }
+      }
+    }
+    const res: LineResult = {
+      id: l, nodes, atMost: main.value, limitedBy: first.limit, otherLimits, partial, fedFrom, ifFedFully: fedFully, assumed,
+    };
+    if (followed) res.followed = followed;
     if (supplied.length > 0) res.supplies = supplied;
     if (Number.isFinite(main.value)) res.flows = new Map(node.map((v, e) => [v, Math.max(0, main.flow[e])]));
     return res;

@@ -39,20 +39,35 @@ function groupText(blocks: { id: string; pos: Vec3 }[]): string {
   return rest > 0 ? `${shown.join(', ')} and ${rest} more` : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
 }
 
-/** The line's headline: how much it can carry and what limits it. */
+/**
+ * The line's headline: how much it can carry and what limits it. When not-followed feeds raise the bound of a line that
+ * also has followed sources, the headline gives the followed bound ("… from followed sources"); the "if fed fully"
+ * bound is on the fed-by note (partialTexts), or appended here when the feeds sit upstream of a storage.
+ */
 export function flowHeadline(l: FlowLine): string {
   if (l.atMost === null) return 'Contains a loop — not analysed';
+  if (l.followed) {
+    const s = limitText(l.followed.atMost, ' from followed sources', l.followed.limitedBy, l.followed.limitedByBlocks);
+    if (l.partial.some((p) => p.kind === 'fed_by')) return s;
+    const full = Number.isFinite(l.atMost) ? `at most ${fmtRate(l.atMost)}/min` : 'no limit found';
+    return `${s}; ${full} if the not-followed blocks feeding it upstream are fed fully`;
+  }
   if (!Number.isFinite(l.atMost)) return 'No limit found among followed blocks';
-  const head = `At most ${fmtRate(l.atMost)} items/min`;
-  const blocks = l.limitedByBlocks ?? [];
-  if (!l.limitedBy || blocks.length === 0) return head;
-  if (l.atMost === 0) {
+  return limitText(l.atMost, '', l.limitedBy, l.limitedByBlocks);
+}
+
+function limitText(atMost: number, from: string, limitedBy: FlowLine['limitedBy'], limitedByBlocks: FlowLine['limitedByBlocks']): string {
+  if (!Number.isFinite(atMost)) return `No limit found among followed blocks${from}`;
+  const head = `At most ${fmtRate(atMost)} items/min${from}`;
+  const blocks = limitedByBlocks ?? [];
+  if (!limitedBy || blocks.length === 0) return head;
+  if (atMost === 0) {
     const why = blocks.find((b) => b.reason);
     if (why) return `${head} — ${at(why)}: ${why.reason}`;
   }
-  const share = l.limitedBy.share;
+  const share = limitedBy.share;
   let s = `${head} — limited by ${groupText(blocks)}${shareNote(blocks.length, share)}`;
-  if (share || blocks.length > 1) s += `, together at most ${fmtRate(l.limitedBy.combined)}/min`;
+  if (share || blocks.length > 1) s += `, together at most ${fmtRate(limitedBy.combined)}/min`;
   return s;
 }
 
@@ -123,7 +138,7 @@ export function blockRateTexts(r: FlowReport, key: (pos: Vec3) => string, k: str
   const out = r.blockRates
     .filter((b) => key(b.pos) === k)
     .map((b) => Number.isFinite(b.itemsPerMin)
-      ? `Items: at most ${fmtRate(b.itemsPerMin)}/min (${lineLabel(b.line)})`
+      ? `Items: at most ${fmtRate(b.itemsPerMin)}/min${b.ifFedFully ? ' if fed fully' : ''} (${lineLabel(b.line)})`
       : `Items: no limit found (${lineLabel(b.line)})`);
   for (const l of r.lines) {
     if (l.atMost === null && l.path.some((p) => key(p.pos) === k)) out.push(`Items: not analysed (loop, ${lineLabel(l.id)})`);

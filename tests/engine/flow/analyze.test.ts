@@ -7,6 +7,7 @@ import { parseSchematic } from '../../../src/engine/nbt/parse';
 import { posKey, type BlockInstance, type Schematic, type Vec3 } from '../../../src/engine/types';
 import { fixtures, FIXTURE_DIR } from '../../fixtures-src/fixtures';
 import { belt, motor, sch, type B } from './helpers';
+import { blockRateTexts, flowHeadline, partialTexts } from '../../../src/ui/flowText';
 
 const load = (name: string) => parseSchematic(new Uint8Array(readFileSync(resolve(FIXTURE_DIR, `${name}.nbt`))));
 const run = (s: Schematic): FlowReport => analyzeFlow(s, analyze(s));
@@ -57,6 +58,21 @@ describe('analyzeFlow: final review probes', () => {
     expect(l.limitedByBlocks?.map((b) => b.id)).toEqual(['create:mechanical_press']);
     expect(l.limitedBy?.share).toEqual({ of: 3, part: 62, den: 64 });
     expect(l.assumed).toBe(true);
+  });
+
+  it('chest + andesite funnel + a drill above the belt: 150 from followed sources, 10,240 if fed fully', () => {
+    const r = run(sch([...belt([1, 0, 1], 5, 'east'), motor([1, 0, 0], 'south', -64), chest([0, 1, 1]), bf([1, 1, 1], 'east'),
+      { pos: [3, 1, 1], id: 'create:mechanical_drill', props: { facing: 'down' } }], [8, 3, 3]));
+    const l = r.lines[0];
+    expect(l.atMost).toBe(10240);
+    expect(l.ifFedFully).toBe(true);
+    expect(l.followed?.atMost).toBe(150);
+    expect(l.followed?.limitedByBlocks?.map((b) => b.id)).toEqual(['create:andesite_belt_funnel']);
+    expect(flowHeadline(l)).toBe('At most 150 items/min from followed sources — limited by andesite belt funnel at 1, 1, 1');
+    expect(partialTexts(l)).toEqual(['fed by mechanical drill at 3, 1, 1 (not followed) — at most 10,240/min if fed fully']);
+    // block rates carry the "if fed fully" bound
+    expect(rateAt(r, [2, 0, 1])).toEqual([{ pos: [2, 0, 1], line: 0, itemsPerMin: 10240, ifFedFully: true }]);
+    expect(blockRateTexts(r, posKey, posKey([2, 0, 1]))).toEqual(['Items: at most 10,240/min if fed fully (Line 1)']);
   });
 
   it('brass SPLIT skips a full side (overflow); FORCED_SPLIT waits for it (fixed)', () => {

@@ -133,6 +133,39 @@ describe('solveFlow', () => {
     ]);
   });
 
+  it('real supply plus a not-followed feed: the feed raises the bound → if fed fully, with the followed bound', () => {
+    // chest 0 → funnel 1 (150) → belt 2 (10240, fed by a drill) → storage 3
+    const g = graph([S, { kind: 'funnel', cap: 150 }, { cap: 10240 }, S], [[0, 1], [1, 2], [2, 3]], {
+      feeds: [{ node: 2, pos: [9, 9, 9], id: 'create:mechanical_drill' }],
+    });
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBe(10240);
+    expect(l.ifFedFully).toBe(true);
+    expect(l.followed).toEqual({ atMost: 150, limitedBy: { nodes: [1], combined: 150 } });
+  });
+
+  it('a feed that cannot raise the bound changes nothing', () => {
+    // chest 0 → 100 → node 2 (fed) → 50 → storage 4
+    const g = graph([S, { cap: 100 }, {}, { cap: 50 }, S], [[0, 1], [1, 2], [2, 3], [3, 4]], {
+      feeds: [{ node: 2, pos: [9, 9, 9], id: 'create:mechanical_drill' }],
+    });
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBe(50);
+    expect(l.ifFedFully).toBe(false);
+    expect(l.followed).toBeUndefined();
+  });
+
+  it('a storage filled only by a fed line passes "if fed fully" on, with 0 from followed sources', () => {
+    // A: belt 0 (80, fed) → chest 1; B: chest 1 → 100 → storage 3
+    const r = solveFlow(graph([{ cap: 80 }, S, { cap: 100 }, S], [[0, 1], [1, 2], [2, 3]], {
+      feeds: [{ node: 0, pos: [9, 9, 9], id: 'create:deployer' }],
+    }));
+    const b = r.find((l) => l.nodes.includes(2))!;
+    expect(b.atMost).toBe(80);
+    expect(b.ifFedFully).toBe(true);
+    expect(b.followed?.atMost).toBe(0);
+  });
+
   it('a line ending at a blocked node delivers 0; lone nodes are not lines', () => {
     const r = solveFlow(graph([S, { cap: 100, reason: 'output blocked' }, S], [[0, 1]]));
     const l = only(r);

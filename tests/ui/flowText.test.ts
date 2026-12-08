@@ -63,6 +63,16 @@ describe('flowHeadline', () => {
       .toBe('Other limits: belt at 3, 0, 4 (gets 1 of every 64 items): together 128/min');
   });
 
+  it('followed bound when feeds sit upstream of a storage (no fed-by note on the line)', () => {
+    const l = line({
+      atMost: 80, ifFedFully: true,
+      followed: { atMost: 0, limitedBy: { nodes: [1], combined: 0 }, limitedByBlocks: [{ id: 'minecraft:chest', pos: [1, 0, 0], capacity: 0, source: 'file' }] },
+    });
+    expect(flowHeadline(l)).toBe(
+      'At most 0 items/min from followed sources — limited by chest at 1, 0, 0; at most 80/min if the not-followed blocks feeding it upstream are fed fully',
+    );
+  });
+
   it('zero with a reason', () => {
     const zero = (reason: string) => line({
       atMost: 0,
