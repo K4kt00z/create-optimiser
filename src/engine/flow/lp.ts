@@ -53,7 +53,7 @@ export function maximize(lp: LP): LPResult {
 
   const x = new Array<number>(lp.nVars).fill(0);
   for (let i = 0; i < m; i++) if (basis[i] >= 0 && basis[i] < lp.nVars) x[basis[i]] = Math.max(0, t[i][R]);
-  return { value: -z[R], x };
+  return { value: 0 - z[R], x };
 }
 
 function pivot(t: Float64Array[], z: Float64Array, r: number, c: number, cols: number): void {
