@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { analyze } from '../../../src/engine/analyze';
+import { buildFlowGraph } from '../../../src/engine/flow/graph';
 import { chuteCapacity } from '../../../src/engine/flow/rates';
 import type { Vec3 } from '../../../src/engine/types';
 import { at, belt, consistent, flow, hasEdge, motor, sch, type B } from './helpers';
@@ -155,5 +156,22 @@ describe('chutes', () => {
     expect(g.continues).toEqual([]);
     expect(g.out[c.id]).toEqual([]);
     expect(c.reason).toBe('output blocked by shaft');
+  });
+});
+
+describe('[minor1] fan speed unknown', () => {
+  it('uses the chute\'s saved Push (source file) when the fan rpm is unknown; gravity + assumed without it', () => {
+    const blocks = (nbt?: Record<string, unknown>) => sch([...fan([4, 1, 1], 'up', 128), { ...chute([4, 2, 1]), nbt }]);
+    const unknownFan = (s: ReturnType<typeof sch>) => {
+      const r = analyze(s);
+      for (const b of r.blocks) if (b.id === 'create:encased_fan') delete b.rpm;
+      return buildFlowGraph(s, r);
+    };
+    const withNbt = at(unknownFan(blocks({ Push: 128, Pull: 0 })), [4, 2, 1]);
+    expect(withNbt.capacity).toBeCloseTo(chuteCapacity(0.1), 9);
+    expect(withNbt.source).toBe('file');
+    const without = at(unknownFan(blocks()), [4, 2, 1]);
+    expect(without.capacity).toBeCloseTo(chuteCapacity(0.2), 9);
+    expect(without.source).toBe('assumed');
   });
 });

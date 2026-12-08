@@ -54,53 +54,8 @@ export function chuteMotion(push: number, pull: number): number {
  * funnels and arms resolve chute positions to these nodes (with `ctx.chuteInput` deciding direct/entity input).
  */
 export function addChuteEdges(ctx: FlowBuildCtx): void {
-  const chutes = new Map<string, Chute>();
-  for (const b of ctx.s.blocks) {
-    if (!isChuteId(b.id)) continue;
-    const f = b.id === SMART ? 'down' : b.props.facing;
-    const facing: Direction = f && f in DIR_VEC && f !== 'up' ? (f as Direction) : 'down';
-    chutes.set(posKey(b.pos), {
-      b, facing, open: b.id === SMART || facing === 'down' || b.props.shape === 'intersection',
-      inputs: [], motion: 0, assumed: false, node: -1,
-    });
-  }
+  const chutes = chuteModel(ctx);
   if (!chutes.size) return;
-
-  // getTargetChute (:688-706): below, shifted against a horizontal facing; getInputChute(s) (:708-736) is the inverse.
-  for (const c of chutes.values()) {
-    let t = below(c.b.pos);
-    if (c.facing !== 'down') t = [t[0] + DIR_VEC[opposite(c.facing)][0], t[1], t[2] + DIR_VEC[opposite(c.facing)][2]];
-    const tc = chutes.get(posKey(t));
-    if (tc) { c.target = tc; tc.inputs.push(c); }
-  }
-
-  /** fan.getSpeed() of a fan at `p` facing `facing`; a stopped network turns no fan (KineticBlockEntity speed 0). */
-  const fanSpeed = (c: Chute, p: Vec3, facing: Direction): number | undefined => {
-    const fb = ctx.byPos.get(posKey(p));
-    if (fb?.id !== FAN || fb.props.facing !== facing) return undefined;
-    if (networkAssumed(ctx, p)) c.assumed = true;
-    if (stopReason(ctx, p)) return 0;
-    const r = ctx.rpm.get(posKey(p));
-    if (r === undefined) { c.assumed = true; return 0; } // unknown speed: gravity only, never overstated
-    return r;
-  };
-  const pull = (c: Chute): number => {
-    if (c.pull !== undefined) return c.pull;
-    const f = fanSpeed(c, above(c.b.pos), 'down');
-    let v = 0;
-    if (f !== undefined) v = f;
-    else for (const i of c.inputs) { v += pull(i); if (i.assumed) c.assumed = true; }
-    return (c.pull = v);
-  };
-  const push = (c: Chute): number => {
-    if (c.push !== undefined) return c.push;
-    const f = fanSpeed(c, below(c.b.pos), 'up');
-    let v = 0;
-    if (f !== undefined) v = f;
-    else if (c.target) { v = push(c.target) / c.target.inputs.length; if (c.target.assumed) c.assumed = true; }
-    return (c.push = v);
-  };
-  for (const c of chutes.values()) c.motion = chuteMotion(push(c), pull(c));
 
   // canDirectlyInsert (:126-136): open, the block above is not a chute facing DOWN, and not (moving up with no input
   // chutes); a smart chute also needs canActivate (not powered) for canAcceptItem (SmartChuteBlockEntity.java:22-25/38-42).
@@ -191,6 +146,80 @@ export function addChuteEdges(ctx: FlowBuildCtx): void {
   }
 }
 
+const models = new WeakMap<FlowBuildCtx, Map<string, Chute>>();
+/** Chutes with targets, inputs, push/pull and motion (memoised per build: belt ranges need it before the nodes exist). */
+function chuteModel(ctx: FlowBuildCtx): Map<string, Chute> {
+  const cached = models.get(ctx);
+  if (cached) return cached;
+  const chutes = new Map<string, Chute>();
+  models.set(ctx, chutes);
+  for (const b of ctx.s.blocks) {
+    if (!isChuteId(b.id)) continue;
+    const f = b.id === SMART ? 'down' : b.props.facing;
+    const facing: Direction = f && f in DIR_VEC && f !== 'up' ? (f as Direction) : 'down';
+    chutes.set(posKey(b.pos), {
+      b, facing, open: b.id === SMART || facing === 'down' || b.props.shape === 'intersection',
+      inputs: [], motion: 0, assumed: false, node: -1,
+    });
+  }
+  if (!chutes.size) return chutes;
+
+  // getTargetChute (:688-706): below, shifted against a horizontal facing; getInputChute(s) (:708-736) is the inverse.
+  for (const c of chutes.values()) {
+    let t = below(c.b.pos);
+    if (c.facing !== 'down') t = [t[0] + DIR_VEC[opposite(c.facing)][0], t[1], t[2] + DIR_VEC[opposite(c.facing)][2]];
+    const tc = chutes.get(posKey(t));
+    if (tc) { c.target = tc; tc.inputs.push(c); }
+  }
+
+  /**
+   * fan.getSpeed() of a fan at `p` facing `facing`; a stopped network turns no fan (KineticBlockEntity speed 0).
+   * Unknown fan speed → the chute's own saved value (ChuteBlockEntity.write :555-556 "Pull"/"Push", source file), else
+   * 0 (gravity only, never overstated) and assumed.
+   */
+  const fanSpeed = (c: Chute, p: Vec3, facing: Direction, saved: 'Pull' | 'Push'): number | undefined => {
+    const fb = ctx.byPos.get(posKey(p));
+    if (fb?.id !== FAN || fb.props.facing !== facing) return undefined;
+    if (networkAssumed(ctx, p)) c.assumed = true;
+    if (stopReason(ctx, p)) return 0;
+    const r = ctx.rpm.get(posKey(p));
+    if (r !== undefined) return r;
+    const v = c.b.nbt?.[saved];
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    c.assumed = true;
+    return 0;
+  };
+  const pull = (c: Chute): number => {
+    if (c.pull !== undefined) return c.pull;
+    const f = fanSpeed(c, above(c.b.pos), 'down', 'Pull');
+    let v = 0;
+    if (f !== undefined) v = f;
+    else for (const i of c.inputs) { v += pull(i); if (i.assumed) c.assumed = true; }
+    return (c.pull = v);
+  };
+  const push = (c: Chute): number => {
+    if (c.push !== undefined) return c.push;
+    const f = fanSpeed(c, below(c.b.pos), 'up', 'Push');
+    let v = 0;
+    if (f !== undefined) v = f;
+    else if (c.target) { v = push(c.target) / c.target.inputs.length; if (c.target.assumed) c.assumed = true; }
+    return (c.push = v);
+  };
+  for (const c of chutes.values()) c.motion = chuteMotion(push(c), pull(c));
+  return chutes;
+}
+
+/** Belt segments an upward chute takes items off (pullFromBelow): buildFlowGraph cuts the belt ranges after them. */
+export function chuteBeltTaps(ctx: FlowBuildCtx): Vec3[] {
+  const out: Vec3[] = [];
+  for (const c of chuteModel(ctx).values()) {
+    if (c.motion <= 0 || isChuteId(ctx.byPos.get(posKey(below(c.b.pos)))?.id) || paused(c)) continue;
+    const p = pullTarget(ctx, c);
+    if (p && ctx.byPos.get(posKey(p))?.id === 'create:belt') out.push(p);
+  }
+  return out;
+}
+
 const paused = (c: Chute) => c.b.id === SMART && c.b.props.powered === 'true';
 
 /**
@@ -241,20 +270,29 @@ function chuteEjectUp(ctx: FlowBuildCtx, c: Chute, node: number): void {
  * updateAirFlow (:195-230) + extractFromBelt (:254-266): a chute moving up takes items off the first belt or depot
  * (TransportedItemStackHandlerBehaviour) within flowLimit + 1 blocks below, flowLimit from pull − push:
  * ≥128 → 3, ≥64 → 2, ≥32 → 1, else lerp(speed/32, 0, 1); 0 with a chute below. Air between is assumed clear
- * up to the first block (AirCurrent.getFlowLimit stops at obstructions).
+ * up to the first block (AirCurrent.getFlowLimit stops at obstructions). Ejectors are not pulled from (only belts and
+ * depots are modelled here). The whole transported stack is taken (handleCenteredProcessingOnAllItems), but the run's
+ * capacity keeps the extraction/full-stack assumption — never more than Create moves.
  */
-function pullFromBelow(ctx: FlowBuildCtx, c: Chute, node: number): void {
+function pullTarget(ctx: FlowBuildCtx, c: Chute): Vec3 | undefined {
   const speed = (c.pull ?? 0) - (c.push ?? 0);
   let max = speed >= 128 ? 3 : speed >= 64 ? 2 : speed >= 32 ? 1 : speed / 32;
   if (isChuteId(ctx.byPos.get(posKey(below(c.b.pos)))?.id)) max = 0;
   for (let i = 1; i <= max + 1; i++) {
     const p = below(c.b.pos, i);
-    const k = posKey(p);
-    const b = ctx.byPos.get(k);
+    const b = ctx.byPos.get(posKey(p));
     if (!b) continue;
-    const bi = ctx.belts.get(k);
-    if (bi?.complete && bi.carries) addEdge(ctx, bi.node, node);
-    else if (b.id === 'create:depot') takeFrom(ctx, ctx.nodeAt.get(k)!, node);
-    return;
+    const beltCarries = b.id === 'create:belt' && b.props.slope !== 'vertical' && b.props.slope !== 'sideways';
+    return beltCarries || b.id === 'create:depot' ? p : undefined;
   }
+  return undefined;
+}
+function pullFromBelow(ctx: FlowBuildCtx, c: Chute, node: number): void {
+  const p = pullTarget(ctx, c);
+  if (!p) return;
+  const k = posKey(p);
+  const bi = ctx.belts.get(k);
+  // the belt range ends at this segment (chuteBeltTaps), so only items reaching it can be taken
+  if (bi?.complete && bi.carries) addEdge(ctx, bi.node, node);
+  else if (ctx.byPos.get(k)?.id === 'create:depot') takeFrom(ctx, ctx.nodeAt.get(k)!, node);
 }

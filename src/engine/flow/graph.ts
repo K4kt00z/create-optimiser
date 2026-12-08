@@ -6,8 +6,8 @@ import {
   posKey, type AnalysisReport, type BlockInstance, type BlockReport, type MachineReport, type NetworkReport, type Schematic, type Vec3,
   type Warning,
 } from '../types';
-import { addArmEdges } from './arms';
-import { addChuteEdges } from './chutes';
+import { addArmEdges, armBeltTaps } from './arms';
+import { addChuteEdges, chuteBeltTaps } from './chutes';
 import { beltCapacity, brassTunnelCapacity, funnelCapacity, machineCapacity } from './rates';
 import type { CapSource, FlowGraph, FlowKind, FlowNode } from './types';
 
@@ -28,6 +28,7 @@ const BRASS_TUNNEL = 'create:brass_tunnel';
 const BELT_FUNNELS = new Set(['create:andesite_belt_funnel', 'create:brass_belt_funnel']);
 const BRASS_FUNNELS = new Set(['create:brass_funnel', 'create:brass_belt_funnel']);
 /** Blocks with a BeltProcessingBehaviour that v3a does not follow (they sit 2 above a belt like a press). */
+const DRILL = 'create:mechanical_drill';
 const BELT_PROCESSORS_NOT_FOLLOWED = new Set(['create:deployer', 'create:spout']);
 
 const LOGISTICS = new Map((logisticsJson as { id: string; kind: FlowKind }[]).map((e) => [e.id, e.kind]));
@@ -81,6 +82,8 @@ export interface FlowBuildCtx {
    * (ChuteBlockEntity.canDirectlyInsert; AbstractChuteBlock.updateEntityAfterFallOn uses the same behaviour).
    */
   chuteInput: Map<string, boolean>;
+  /** belt segments an arm or an upward chute takes items off: belt ranges are cut after them */
+  beltTaps: Set<string>;
   /** private: edge dedupe, outside-node lookup */
   edgeKeys: Set<string>;
   outsideNodes: Map<string, number>;
@@ -506,7 +509,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     feeds: [], continues: [], warnings: [], blockReports,
     machineReports: new Map(report.machines.map((m) => [posKey(m.pos), m])),
     networks: new Map(report.networks.map((n) => [n.id, n])),
-    crusherAt: new Map(), outFedBy: new Map(), chuteInput: new Map(), edgeKeys: new Set(), outsideNodes: new Map(),
+    crusherAt: new Map(), outFedBy: new Map(), chuteInput: new Map(), beltTaps: new Set(), edgeKeys: new Set(), outsideNodes: new Map(),
   };
   const at = (p: Vec3) => byPos.get(posKey(p));
 
@@ -537,6 +540,9 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
   for (const blocks of vaults.values()) {
     addNode(ctx, { kind: 'storage', blockId: 'create:item_vault', blocks, capacity: Infinity, source: 'file', split: 'overflow' });
   }
+
+  // Arms and upward chutes take items off single belt segments: cut the belt ranges there (segmentElements 'tap').
+  for (const p of [...armBeltTaps(ctx), ...chuteBeltTaps(ctx)]) ctx.beltTaps.add(posKey(p));
 
   // Belts: one node per complete group; incomplete groups → not_followed + v1's belt-incomplete warning.
   const groups = beltGroups(ctx);
@@ -856,6 +862,11 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
       const t = targetAt(ctx, before);
       if (t.t === 'not_followed') ctx.feeds.push({ node: nodes[0], pos: before, id: t.id });
     }
+    // A mechanical drill directly above a segment drops what it mines onto the belt: that range is fed by it.
+    for (const m of g.members) {
+      const up = rel(m.pos, 'up');
+      if (ctx.byPos.get(posKey(up))?.id === DRILL) ctx.feeds.push({ node: ctx.belts.get(posKey(m.pos))!.node, pos: up, id: DRILL });
+    }
 
     for (let k = 0; k < ranges.length; k++) {
       let head = nodes[k];
@@ -878,6 +889,8 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
             ctx.continues.push({ node: head, pos: el.pos, id: el.id });
             fedBy = { pos: el.pos, id: el.id };
             flowing = false;
+            break;
+          case 'tap': // an arm/chute takes from this range's end (arms.ts / chutes.ts add the edge)
             break;
           case 'funnel':
             // powered: a blocking funnel jams the belt, a side funnel is skipped (BeltFunnelInteractionHandler.java:54-58)
@@ -976,7 +989,8 @@ type SegmentElement =
   | { kind: 'tunnel'; pos: Vec3 }
   | { kind: 'press'; pos: Vec3 }
   | { kind: 'not_followed'; pos: Vec3; id: string }
-  | { kind: 'funnel'; pos: Vec3; blocking: boolean; powered: boolean };
+  | { kind: 'funnel'; pos: Vec3; blocking: boolean; powered: boolean }
+  | { kind: 'tap'; pos: Vec3 };
 
 /**
  * Outputs, processors and tunnels on a belt segment, in Create's per-segment order (see the belt walk). Belt funnels
@@ -1000,5 +1014,6 @@ function segmentElements(ctx: FlowBuildCtx, seg: BlockInstance, horizontal: bool
     const powered = ub.props.powered === 'true';
     if (ff !== mv && ub.props.shape !== 'pushing' && (!powered || blocking)) out.push({ kind: 'funnel', pos: up, blocking, powered });
   }
+  if (ctx.beltTaps.has(posKey(seg.pos))) out.push({ kind: 'tap', pos: seg.pos });
   return out;
 }

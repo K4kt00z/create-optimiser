@@ -78,6 +78,22 @@ function readPoints(arm: BlockInstance): ArmPoint[] {
 }
 
 /**
+ * Belt segments that are arm TAKE points: an arm takes items off that one segment (BeltPoint → DepotPoint, the
+ * segment's item handler), so buildFlowGraph cuts the belt ranges after them and only items reaching the segment count.
+ */
+export function armBeltTaps(ctx: FlowBuildCtx): Vec3[] {
+  const out: Vec3[] = [];
+  for (const b of ctx.s.blocks) {
+    if (b.id !== ARM) continue;
+    for (const pt of readPoints(b)) {
+      const pb = ctx.byPos.get(posKey(pt.pos));
+      if (pt.mode === 'TAKE' && pb?.id === 'create:belt' && pointRole(ctx, pb) === 'take') out.push(pt.pos);
+    }
+  }
+  return out;
+}
+
+/**
  * One `arm` node per mechanical arm; TAKE point → arm (through `takeFrom`, so a depot under a press hands over the
  * pressed items and one under a deployer/spout makes the arm "fed by" that block) and arm → DEPOSIT point.
  * Capacity armCapacity(rpm) (rates.ts); split by SelectionMode: ROUND_ROBIN/FORCED_ROUND_ROBIN take turns
@@ -117,6 +133,7 @@ export function addArmEdges(ctx: FlowBuildCtx): void {
       const role = pointRole(ctx, pb);
       if (!role || (pt.mode === 'TAKE' && role === 'deposit')) continue;
       if (t.t === 'node') {
+        // a belt TAKE point resolves to the belt range ending at that segment (armBeltTaps)
         if (pt.mode === 'TAKE') takeFrom(ctx, t.node, arm);
         else addEdge(ctx, arm, t.node);
       } else if (t.t === 'not_followed' || t.t === 'other') {
