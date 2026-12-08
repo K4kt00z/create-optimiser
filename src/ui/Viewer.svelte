@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { app, select } from './state.svelte';
+  import { app, select, wantFlow } from './state.svelte';
   import { improve } from './improve.svelte';
-  import type { ViewMode, ViewerBlock, ViewerScene } from './viewer/scene';
+  import type { FlowView, ViewMode, ViewerBlock, ViewerScene } from './viewer/scene';
+  import { lineLabel } from './flowText';
   import { posKey, type BlockReport } from '../engine/types';
 
   const MODES: { id: ViewMode; label: string }[] = [
     { id: 'texture', label: 'Textured' },
     { id: 'network', label: 'By network' },
     { id: 'status', label: 'By status' },
+    { id: 'flow', label: 'By item flow' },
   ];
+  /** lines named in the flow legend; the rest are summed up */
+  const LEGEND_LINES = 8;
 
   let mode = $state<ViewMode>('texture');
   let ready = $state(false);
@@ -57,12 +61,32 @@
   });
 
   $effect(() => {
+    if (mode === 'flow') wantFlow();
+  });
+
+  // Flow mode: each block's first item line, and every line's limiting blocks.
+  const flowView = $derived.by((): FlowView | undefined => {
+    const f = app.flow;
+    if (!f) return undefined;
+    const lineOf = new Map<string, number>();
+    for (const b of f.blockRates) {
+      const k = posKey(b.pos);
+      const have = lineOf.get(k);
+      if (have === undefined || b.line < have) lineOf.set(k, b.line);
+    }
+    return { lineOf, limiting: f.lines.flatMap((l) => (l.limitedByBlocks ?? []).map((b) => b.pos)) };
+  });
+
+  $effect(() => {
     const sc = scene;
     const r = app.report;
     if (!sc || !r) return;
-    sc.setBlocks(blocks, mode, $state.snapshot(r.networks));
+    sc.setBlocks(blocks, mode, $state.snapshot(r.networks), mode === 'flow' ? flowView : undefined);
     ready = true;
   });
+
+  /** CSS colour of a line (0-based id), matching the scene: networkColour of its displayed number (golden-ratio hues). */
+  const lineColour = (id: number) => `hsl(${((((id + 1) * 0.61803398875) % 1) + 1) % 1 * 360}, 70%, 50%)`;
 
   $effect(() => {
     scene?.setSelected(app.selected);
@@ -90,6 +114,14 @@
       <li><i style="background:#d93a3a"></i>overstressed / conflict</li>
       <li><i style="background:#8a8f96"></i>no source</li>
       <li><i class="outline"></i>bottleneck</li>
+    </ul>
+  {/if}
+  {#if mode === 'flow' && app.flow}
+    {@const lines = app.flow.lines}
+    <ul class="legend" aria-label="Item flow colours">
+      {#each lines.slice(0, LEGEND_LINES) as l (l.id)}<li><i style="background:{lineColour(l.id)}"></i>{lineLabel(l.id)}</li>{/each}
+      {#if lines.length > LEGEND_LINES}<li>{lines.length - LEGEND_LINES} more lines</li>{/if}
+      {#if lines.length === 0}<li>No item lines</li>{:else}<li><i class="outline"></i>limiting block</li>{/if}
     </ul>
   {/if}
   {#if failed}<p class="fail">3D view unavailable: WebGL could not start in this browser.</p>{/if}

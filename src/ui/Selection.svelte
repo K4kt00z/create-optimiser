@@ -2,6 +2,7 @@
   import { app, select } from './state.svelte';
   import { fmtPos, fmtRpm, fmtSU, netStatusLabel, shortId } from './format';
   import { posKey } from '../engine/types';
+  import { blockRateTexts } from './flowText';
 
   // Report blocks cover every kinetic block; anything else is looked up in the schematic.
   const info = $derived.by(() => {
@@ -16,6 +17,9 @@
     const s = app.schematic?.blocks.find((x) => posKey(x.pos) === k);
     return s ? { id: s.id, pos: s.pos, block: undefined, net: undefined } : undefined;
   });
+
+  // Item rates once item flow has been computed (Item flow tab or flow 3D mode shown).
+  const items = $derived(app.flow && app.selected ? blockRateTexts(app.flow, posKey, app.selected) : []);
 </script>
 
 {#if info}
@@ -47,6 +51,7 @@
     {:else}
       <p class="muted">Not a kinetic block.</p>
     {/if}
+    {#each items as t}<p class="items">{t}</p>{/each}
   </section>
 {/if}
 
@@ -60,6 +65,7 @@
   dt { color: #566; }
   dd { margin: 0; display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
   .n { font-variant-numeric: tabular-nums; }
+  .items { margin: 0.3rem 0 0; font-variant-numeric: tabular-nums; }
   .muted { color: #667; margin: 0.4rem 0 0; }
   .badge { font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.45rem; border-radius: 10px; background: #dff3e6; color: #164; }
   .badge.bad { background: #fde8c8; color: #741; }

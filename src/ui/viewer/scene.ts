@@ -4,9 +4,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import texturesJson from '../../data/textures.json';
 import { blockDef } from '../../engine/data';
 import { axisOf, clockwise, rotationAxis, type Axis, type Direction } from '../../engine/kinetics/faces';
-import { posKey, type BlockReport, type NetworkReport } from '../../engine/types';
+import { posKey, type BlockReport, type NetworkReport, type Vec3 } from '../../engine/types';
 
-export type ViewMode = 'texture' | 'network' | 'status';
+export type ViewMode = 'texture' | 'network' | 'status' | 'flow';
+
+/** What the 'flow' mode draws: the (0-based) item line of each block by posKey, and the lines' limiting blocks. */
+export interface FlowView { lineOf: Map<string, number>; limiting: Vec3[] }
 
 /** A block to draw: kinetic data from the report when it has any; `props` (block state) orients shafts, cogs and belts. */
 export type ViewerBlock = BlockReport & { props?: Record<string, string> };
@@ -15,9 +18,9 @@ export interface ViewerScene {
   /**
    * Draws `blocks` in `mode`. `networks` (the report's) drives the status colours and bottleneck outlines.
    * Calling again with the same blocks (same ids at the same positions) only recolours; anything else rebuilds
-   * the meshes and refits the camera.
+   * the meshes and refits the camera. `flow` drives the 'flow' mode (absent: every block grey).
    */
-  setBlocks(blocks: ViewerBlock[], mode: ViewMode, networks?: NetworkReport[]): void;
+  setBlocks(blocks: ViewerBlock[], mode: ViewMode, networks?: NetworkReport[], flow?: FlowView): void;
   setSelected(key?: string): void;
   /** Outlines the blocks at these posKeys (an Improve suggestion's blocks) in the highlight colour; [] clears. */
   setHighlight(keys: string[]): void;
@@ -363,13 +366,24 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
   }
 
   // --- colouring --------------------------------------------------------------------------------------------------
-  function applyMode(mode: ViewMode, networks: NetworkReport[] | undefined) {
+  function outline(p: Vec3) {
+    const box = new THREE.LineSegments(outlineGeo, bottleneckMat);
+    box.position.set(p[0] + 0.5, p[1] + 0.5, p[2] + 0.5);
+    box.renderOrder = 10;
+    outlines.add(box);
+  }
+
+  function applyMode(mode: ViewMode, networks: NetworkReport[] | undefined, flow: FlowView | undefined) {
     for (const g of outlines.children.slice()) outlines.remove(g);
     if (mode === 'texture') {
       for (const g of groups) {
         g.mesh!.material = textureMaterial(g.id, g.shape);
         g.mesh!.instanceColor = null;
       }
+      return;
+    }
+    if (mode === 'flow') {
+      applyFlow(flow);
       return;
     }
     const status = new Map<number, THREE.Color>();
@@ -409,14 +423,39 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
       mesh.material = colourMat;
     }
     if (mode === 'status') {
-      for (const net of networks ?? []) {
-        if (!net.bottleneck) continue;
-        const box = new THREE.LineSegments(outlineGeo, bottleneckMat);
-        box.position.set(net.bottleneck[0] + 0.5, net.bottleneck[1] + 0.5, net.bottleneck[2] + 0.5);
-        box.renderOrder = 10;
-        outlines.add(box);
-      }
+      for (const net of networks ?? []) if (net.bottleneck) outline(net.bottleneck);
     }
+  }
+
+  /** Each item line its colour (like networks), blocks in no line grey and translucent, limiting blocks outlined. */
+  function applyFlow(flow: FlowView | undefined) {
+    const lineOf = flow?.lineOf ?? new Map<string, number>();
+    const colours = new Map<number, THREE.Color>();
+    const fallback = new THREE.Color(NON_KINETIC);
+    for (const g of groups) {
+      const mesh = g.mesh!;
+      const lines = g.idx.map((i) => lineOf.get(posKey(blocks[i].pos)));
+      if (lines.every((l) => l === undefined)) {
+        mesh.material = greyMat;
+        mesh.instanceColor = null;
+        continue;
+      }
+      if (!g.colours) g.colours = new THREE.InstancedBufferAttribute(new Float32Array(g.idx.length * 3), 3);
+      const arr = g.colours.array as Float32Array;
+      lines.forEach((l, j) => {
+        let c = fallback;
+        if (l !== undefined) {
+          // by the line's displayed number (Line 1 = id 0), so Line N has Network N's hue
+          c = colours.get(l) ?? networkColour(l + 1);
+          colours.set(l, c);
+        }
+        c.toArray(arr, j * 3);
+      });
+      g.colours.needsUpdate = true;
+      mesh.instanceColor = g.colours;
+      mesh.material = colourMat;
+    }
+    for (const p of flow?.limiting ?? []) outline(p);
   }
 
   // --- picking ----------------------------------------------------------------------------------------------------
@@ -431,7 +470,8 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
     const r = canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
-    // In network/status modes non-kinetic blocks are translucent grey: clicks go through them to kinetic blocks.
+    // In network/status/flow modes grey blocks (non-kinetic; in flow mode: in no item line) are translucent: clicks
+    // go through them.
     const hit = raycaster.intersectObjects(world.children, false)
       .find((h) => h.instanceId !== undefined && (h.object as THREE.Mesh).material !== greyMat);
     const g = hit && meshGroup.get(hit.object);
@@ -454,7 +494,7 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
   resize();
 
   return {
-    setBlocks(next, mode, networks) {
+    setBlocks(next, mode, networks, flow) {
       if (disposed) return;
       if (next !== blocks && !sameLayout(blocks, next)) {
         blocks = next;
@@ -462,7 +502,7 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
       } else {
         blocks = next;
       }
-      applyMode(mode, networks);
+      applyMode(mode, networks, flow);
       if (frame) { cancelAnimationFrame(frame); frame = 0; }
       render();
     },
