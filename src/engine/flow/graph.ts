@@ -222,16 +222,20 @@ export const extractable = (n: FlowNode, b: BlockInstance | undefined) =>
   (n.kind === 'machine' && b?.id === MILLSTONE);
 
 /**
- * Known inventories v3a does not model (no flow node): vanilla containers and Create blocks with an item handler.
- * Any block saved with block-entity NBT also counts. Used to tell "continues into a furnace" from "a funnel on stone".
+ * Known inventories (item handler capability) for blocks without a flow node — "continues into a furnace" vs "a funnel
+ * on stone". Inventory = a logistics.json storage/flow kind (those have nodes) or this explicit list; block-entity NBT
+ * alone is NOT an inventory (schematics keep NBT for every block entity: shafts, gearboxes, signs), and no other id with
+ * a kinetic blockDef is one. Unknown/addon ids never reach here (classify → not_followed).
  */
-const UNMODELLED_INVENTORIES = new Set([
-  'minecraft:furnace', 'minecraft:blast_furnace', 'minecraft:smoker', 'minecraft:brewing_stand', 'minecraft:dispenser',
-  'minecraft:crafter', 'minecraft:chiseled_bookshelf', 'minecraft:decorated_pot', 'minecraft:composter', 'minecraft:jukebox',
-  'create:mechanical_crafter', 'create:creative_crate',
+const KNOWN_INVENTORIES = new Set([
+  'minecraft:chest', 'minecraft:trapped_chest', 'minecraft:barrel', 'minecraft:shulker_box', 'minecraft:hopper',
+  'minecraft:dropper', 'minecraft:dispenser', 'minecraft:furnace', 'minecraft:smoker', 'minecraft:blast_furnace',
+  'minecraft:brewing_stand', 'minecraft:crafter', 'minecraft:composter',
+  'create:item_vault', 'create:depot', 'create:basin', 'create:mechanical_crafter',
 ]);
-export const hasInventory = (b: BlockInstance | undefined): boolean =>
-  !!b && (b.nbt !== undefined || UNMODELLED_INVENTORIES.has(b.id) || /shulker_box$/.test(b.id) || /_toolbox$/.test(b.id));
+const COLOURS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+for (const c of COLOURS) { KNOWN_INVENTORIES.add(`minecraft:${c}_shulker_box`); KNOWN_INVENTORIES.add(`create:${c}_toolbox`); }
+export const hasInventory = (b: BlockInstance | undefined): boolean => !!b && KNOWN_INVENTORIES.has(b.id);
 
 /** Blocks with a DirectBeltInputBehaviour (they refuse or take; they are never "empty" for an ejecting output). */
 function hasDirectInput(ctx: FlowBuildCtx, node: number, p: Vec3): boolean {

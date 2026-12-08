@@ -54,11 +54,33 @@ describe('not-followed blocks', () => {
     expect(at(g, [2, 1, 1]).reason).toBe('no inventory');
   });
 
-  it('a funnel on a block saved with block-entity NBT counts as an unmodelled inventory → continues', () => {
+  it('[fix1] block-entity NBT alone is not an inventory: funnels on a gearbox, a cogwheel or a sign → "no inventory"', () => {
+    for (const [id, extracting] of [['create:gearbox', 'false'], ['create:cogwheel', 'false'], ['minecraft:oak_sign', 'true'], ['minecraft:lectern', 'false']]) {
+      const g = flow(sch([
+        { pos: [1, 1, 1], id, props: id === 'create:cogwheel' ? { axis: 'y' } : {}, nbt: { Speed: 0 } },
+        { pos: [2, 1, 1], id: 'create:andesite_funnel', props: { facing: 'east', extracting, powered: 'false' } },
+      ]));
+      expect(g.continues, id).toEqual([]);
+      expect(g.feeds, id).toEqual([]);
+      expect(at(g, [2, 1, 1]).reason, id).toBe('no inventory');
+    }
+  });
+
+  it('[fix1] known unmodelled inventories still continue (furnace, shulker box, toolbox, crafter)', () => {
+    for (const id of ['minecraft:blast_furnace', 'minecraft:red_shulker_box', 'create:black_toolbox', 'minecraft:crafter']) {
+      const g = flow(sch([
+        { pos: [1, 1, 1], id },
+        { pos: [2, 1, 1], id: 'create:andesite_funnel', props: { facing: 'east', extracting: 'false', powered: 'false' } },
+      ]));
+      expect(g.continues, id).toEqual([{ node: at(g, [2, 1, 1]).id, pos: [1, 1, 1], id }]);
+    }
+  });
+
+  it('[fix1] an unknown addon block with NBT stays not followed (continues)', () => {
     const g = flow(sch([
-      { pos: [1, 1, 1], id: 'minecraft:lectern', nbt: { Page: 0 } },
+      { pos: [1, 1, 1], id: 'othermod:crate', nbt: { Items: [] } },
       { pos: [2, 1, 1], id: 'create:andesite_funnel', props: { facing: 'east', extracting: 'false', powered: 'false' } },
     ]));
-    expect(g.continues).toEqual([{ node: at(g, [2, 1, 1]).id, pos: [1, 1, 1], id: 'minecraft:lectern' }]);
+    expect(g.continues).toEqual([{ node: at(g, [2, 1, 1]).id, pos: [1, 1, 1], id: 'othermod:crate' }]);
   });
 });

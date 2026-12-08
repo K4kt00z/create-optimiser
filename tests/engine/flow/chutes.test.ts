@@ -148,4 +148,12 @@ describe('chutes', () => {
     const g = flow(sch([...belt([3, 0, 1], 3, 'east'), motor([3, 0, 0], 'south', -64), ...stack(4, 1, [2, 3]), ...fan([4, 4, 1], 'down', -128)]));
     expect(hasEdge(g, at(g, [4, 0, 1]), at(g, [4, 2, 1]))).toBe(true);
   });
+
+  it('[fix1] a chute ending above a shaft (block-entity NBT, no inventory) is blocked, no continues', () => {
+    const g = flow(sch([...stack(4, 2, [3, 2]), { pos: [4, 1, 2], id: 'create:shaft', props: { axis: 'x' }, nbt: { Speed: 0 } }]));
+    const c = at(g, [4, 2, 2]);
+    expect(g.continues).toEqual([]);
+    expect(g.out[c.id]).toEqual([]);
+    expect(c.reason).toBe('output blocked by shaft');
+  });
 });
