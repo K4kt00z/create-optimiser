@@ -76,6 +76,25 @@ describe('not-followed blocks', () => {
     }
   });
 
+  it('creative crate, decorated pot, chiseled bookshelf are known inventories; a funnel on a creative crate is an entry', () => {
+    for (const id of ['create:creative_crate', 'minecraft:decorated_pot', 'minecraft:chiseled_bookshelf']) {
+      const g = flow(sch([
+        { pos: [1, 1, 1], id },
+        { pos: [2, 1, 1], id: 'create:andesite_funnel', props: { facing: 'east', extracting: 'false', powered: 'false' } },
+      ]));
+      expect(g.continues, id).toEqual([{ node: at(g, [2, 1, 1]).id, pos: [1, 1, 1], id }]);
+    }
+    const g = flow(sch([
+      ...line(),
+      { pos: [2, 3, 1], id: 'create:creative_crate' },
+      { pos: [2, 2, 1], id: 'create:andesite_funnel', props: { facing: 'down', extracting: 'true', powered: 'false' } },
+    ]));
+    const f = at(g, [2, 2, 1]);
+    expect(f.reason).toBeUndefined();
+    expect(g.feeds).toEqual([{ node: f.id, pos: [2, 3, 1], id: 'create:creative_crate' }]);
+    expect(hasEdge(g, f, at(g, [2, 1, 1]))).toBe(true);
+  });
+
   it('[fix1] an unknown addon block with NBT stays not followed (continues)', () => {
     const g = flow(sch([
       { pos: [1, 1, 1], id: 'othermod:crate', nbt: { Items: [] } },

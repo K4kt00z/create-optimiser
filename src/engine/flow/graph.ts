@@ -27,8 +27,9 @@ const ANDESITE_TUNNEL = 'create:andesite_tunnel';
 const BRASS_TUNNEL = 'create:brass_tunnel';
 const BELT_FUNNELS = new Set(['create:andesite_belt_funnel', 'create:brass_belt_funnel']);
 const BRASS_FUNNELS = new Set(['create:brass_funnel', 'create:brass_belt_funnel']);
-/** Blocks with a BeltProcessingBehaviour that v3a does not follow (they sit 2 above a belt like a press). */
+/** Mechanical drill: a drill directly above a belt segment drops mined items onto it (a not-followed feed). */
 const DRILL = 'create:mechanical_drill';
+/** Blocks with a BeltProcessingBehaviour that v3a does not follow (they sit 2 above a belt like a press). */
 const BELT_PROCESSORS_NOT_FOLLOWED = new Set(['create:deployer', 'create:spout']);
 
 const LOGISTICS = new Map((logisticsJson as { id: string; kind: FlowKind }[]).map((e) => [e.id, e.kind]));
@@ -235,6 +236,8 @@ const KNOWN_INVENTORIES = new Set([
   'minecraft:dropper', 'minecraft:dispenser', 'minecraft:furnace', 'minecraft:smoker', 'minecraft:blast_furnace',
   'minecraft:brewing_stand', 'minecraft:crafter', 'minecraft:composter',
   'create:item_vault', 'create:depot', 'create:basin', 'create:mechanical_crafter',
+  // creative crate: an endless item source in creative builds; a funnel taking from it is a (fed-by) entry
+  'create:creative_crate', 'minecraft:decorated_pot', 'minecraft:chiseled_bookshelf',
 ]);
 const COLOURS = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 for (const c of COLOURS) { KNOWN_INVENTORIES.add(`minecraft:${c}_shulker_box`); KNOWN_INVENTORIES.add(`create:${c}_toolbox`); }
