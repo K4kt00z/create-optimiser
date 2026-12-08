@@ -77,11 +77,6 @@ export interface LineResult {
   followed?: { atMost: number; limitedBy?: Limit };
   assumed: boolean;
   /**
-   * Flow through each element of the line's main solution, items/min, by node id: the line's nodes and the cut
-   * storages it fills or empties. Absent when the line is not analysed or its value is Infinity.
-   */
-  flows?: Map<number, number>;
-  /**
    * Cut storages the line empties, ascending: the joint supply there (its entry cap) and whether that supply rests on
    * assumptions (an assumed node upstream carries flow or limits it, or a fixed splitter there has a dead branch).
    */
@@ -564,7 +559,6 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     };
     if (followed) res.followed = followed;
     if (supplied.length > 0) res.supplies = supplied;
-    if (Number.isFinite(main.value)) res.flows = new Map(node.map((v, e) => [v, Math.max(0, main.flow[e])]));
     return res;
   });
 }

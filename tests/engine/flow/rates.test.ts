@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  beltCapacity, funnelCapacity, brassTunnelCapacity, chuteCapacity, armCapacity, machineCapacity, ARM_EXTRA_SEARCH_FRACTION,
+  beltCapacity, funnelCapacity, brassTunnelCapacity, chuteCapacity, armCapacity, machineCapacity,
 } from '../../../src/engine/flow/rates';
 import { machineRate } from '../../../src/engine/machines/rates';
 import logistics from '../../../src/data/logistics.json';
@@ -41,7 +41,6 @@ describe('flow capacities (items/min)', () => {
   // deposit the arm sits in SEARCH_INPUTS and only searches once its progress reaches 1 (a full T). After a pickup the
   // output search runs from lazyTick once progress >= .5 (best case ceil(T/2)). Cycle = 2T + T + ceil(T/2).
   it('arm: two moves plus the pinned search ticks', () => {
-    expect(ARM_EXTRA_SEARCH_FRACTION).toBe(1.5);
     const T = Math.ceil(1024 / 64);
     expect(T).toBe(16);
     const cycle = 2 * T + T + Math.ceil(T / 2);

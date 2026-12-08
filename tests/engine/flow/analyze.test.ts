@@ -138,7 +138,6 @@ describe('analyzeFlow: report details', () => {
     ]);
     expect(l.path.map((p) => p.kind)).toEqual(['storage', 'funnel', 'belt', 'machine', 'belt', 'funnel', 'storage']);
     expect(l.path[0]).toEqual({ kind: 'storage', id: 'minecraft:chest', pos: [0, 1, 1] });
-    expect('flows' in l).toBe(false);
     // every belt segment of both ranges, the press, both funnels and both storages carry 38.71
     for (let x = 1; x <= 5; x++) expect(rateAt(r, [x, 0, 1])).toEqual([{ pos: [x, 0, 1], line: 0, itemsPerMin: 38.71 }]);
     expect(rateAt(r, [3, 2, 1])).toEqual([{ pos: [3, 2, 1], line: 0, itemsPerMin: 38.71 }]);

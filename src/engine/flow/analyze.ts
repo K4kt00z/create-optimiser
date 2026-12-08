@@ -19,7 +19,7 @@ export interface LimitingBlock { id: string; pos: Vec3; capacity: number; source
 /** An other limit with its nodes resolved to blocks (each node's first block), for display. */
 export type OtherLimit = Limit & { blocks: { id: string; pos: Vec3 }[] };
 
-export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies' | 'otherLimits' | 'followed'> {
+export interface FlowLine extends Omit<LineResult, 'supplies' | 'otherLimits' | 'followed'> {
   /** up to 3, see LineResult.otherLimits; `blocks` = the nodes' first blocks */
   otherLimits: OtherLimit[];
   /**
@@ -76,7 +76,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
   const results = solveFlow(g);
   const blockRates: FlowReport['blockRates'] = [];
   const lines = results.map((r): FlowLine => {
-    const { flows: _flows, supplies, followed, ...rest } = r;
+    const { supplies, followed, ...rest } = r;
     const carry = r.atMost === null || r.atMost === 0 ? new Set<number>() : carriers(g, r);
     const line: FlowLine = {
       ...rest,

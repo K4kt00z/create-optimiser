@@ -35,7 +35,6 @@ export function chuteCapacity(motionBlocksPerTick: number, stack = 64): number {
  * search runs in lazyTick once progress >= .5, best case ceil(T/2) extra ticks. Cycle = 2 moves + T + ceil(T/2)
  * (an upper bound on throughput; the real cycle can be longer when the lazy tick misses).
  */
-export const ARM_EXTRA_SEARCH_FRACTION = 1.5;
 export function armCapacity(rpm: number, stack = 64): number {
   const s = Math.min(256, Math.abs(rpm));
   if (!(s > 0)) return 0;

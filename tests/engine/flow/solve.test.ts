@@ -51,31 +51,6 @@ describe('solveFlow', () => {
     expect(l.otherLimits[0]).toEqual({ nodes: [4], combined: 60, share: { of: 2 } });
   });
 
-  it('flows: flow through every element of the main solution, by node id (cut storages included)', () => {
-    // A: storage 0 → 25 belt → chest 2; B: chest 2 → overflow splitter 3 → 10 / 100 → storage 6.
-    const r = solveFlow(graph([S, { cap: 25 }, S, { cap: Infinity }, { cap: 10 }, { cap: 100 }, S],
-      [[0, 1], [1, 2], [2, 3], [3, 4], [3, 5], [4, 6], [5, 6]]));
-    expect(r).toHaveLength(2);
-    expect(r[0].flows).toEqual(new Map([[0, 25], [1, 25], [2, 25]]));
-    const b = r[1].flows!;
-    expect([...b.keys()].sort((x, y) => x - y)).toEqual([2, 3, 4, 5, 6]);
-    expect(b.get(2)).toBe(25);
-    expect(b.get(3)).toBe(25);
-    expect(b.get(4)! + b.get(5)!).toBeCloseTo(25, 9);
-    expect(b.get(6)).toBe(25);
-  });
-
-  it('flows with a fixed splitter (LP) and for a loop line (none)', () => {
-    const g = graph([S, { cap: 200 }, { kind: 'tunnel', cap: Infinity, split: 'fixed' }, { kind: 'machine', cap: 10 }, { kind: 'machine', cap: 30 }, S],
-      [[0, 1], [1, 2], [2, 3], [2, 4], [3, 5], [4, 5]]);
-    const f = only(solveFlow(g)).flows!;
-    expect(f.get(1)).toBeCloseTo(20, 9);
-    expect(f.get(3)).toBeCloseTo(10, 9);
-    expect(f.get(4)).toBeCloseTo(10, 9);
-    const loop = only(solveFlow(graph([S, { cap: 100 }, { cap: 100 }, { cap: 100 }], [[0, 1], [1, 2], [2, 3], [3, 1]])));
-    expect(loop.flows).toBeUndefined();
-  });
-
   it('two entries merging into one 50 node give 50', () => {
     const l = only(solveFlow(graph([S, S, { cap: 100 }, { cap: 100 }, { cap: 50 }, S], [[0, 2], [1, 3], [2, 4], [3, 4], [4, 5]])));
     expect(l.atMost).toBe(50);
