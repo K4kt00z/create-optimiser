@@ -33,7 +33,7 @@ When a line splits, the tool follows Create's own modes. Brass tunnels set to fo
 
 A chest, trapped chest, barrel or item vault in the middle of a path splits it into two lines. The later line can't go faster than the earlier one fills the chest. Only those four are followed as storage. Other containers (creative crates, furnaces, smokers, blast furnaces, shulker boxes, toolboxes, crates, decorated pots, chiseled bookshelves, mechanical crafters, crafters, composters and brewing stands) are not, so a line fed from one shows "fed by … (not followed)", and a line that ends in one shows "continues into … (not followed)". Blocks the tool doesn't follow are counted as feeding without limit, so a number that relies on them is marked "if fed fully". When such a line also has sources the tool does follow, its headline gives the number from those sources alone, for example "At most 150 items/min from followed sources", and the fed-by note gives the "if fed fully" number.
 
-Not followed: packagers and the stock network, frogports and postboxes, chain conveyors, weighted ejectors, deployers, spouts and drains, drills and harvesters, vanilla hoppers and droppers, trains, moving contraptions and addon blocks. Where a line reaches one of these it shows "continues into … (not followed)" or "fed by … (not followed)". A belt loop or arm cycle is reported as not analysed.
+Not followed: packagers and the stock network, frogports and postboxes, chain conveyors, weighted ejectors, deployers, spouts and drains, drills and harvesters, vanilla hoppers and droppers, trains, moving contraptions and addon blocks. Where a line reaches one of these it shows "continues into … (not followed)" or "fed by … (not followed)". A belt loop or arm cycle is reported as not analysed. This includes a mechanical arm that both puts items onto a depot under a press and takes the pressed items off it again: that depot is shown as a loop.
 
 ## Improve
 
@@ -57,6 +57,7 @@ The download is your original file with only the ticked changes applied. Values 
 - Speed changes need a rotation speed controller or a creative motor.
 - Item flow gives "at most" capacities from the assumptions above, not simulated throughput. It does not follow recipes, item types, or the blocks listed under Item flow as not followed.
 - Contraptions, trains and fluids are not modelled, and item flow stops at them.
+- Item flow is worked out in the page itself. On very large builds with many forced splits (brass tunnels set to forced split or forced round-robin, arms set to forced round-robin) it can take a second or more, and the page doesn't respond meanwhile.
 - Blocks from addons are listed as unknown.
 - Only Create 6.x on Minecraft 1.21.1 `.nbt` files are supported.
 - All values are Create 6.0.10 defaults. Servers with changed configs will differ.
