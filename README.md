@@ -20,7 +20,7 @@ Everything runs in your browser. Your file never leaves your computer: there is 
 
 ## Item flow
 
-The Item flow tab follows your item lines (belts, funnels, tunnels, chutes, mechanical arms, basins, presses and other machines, chests, barrels and item vaults) and shows how many items per minute each line can move. A line is a path from a source (a chest, trapped chest, barrel or item vault, or an open belt end) to wherever it ends. Each line has a headline such as "At most 150 items/min" and names the block that limits it. In the 3D view, "By item flow" colours blocks by line.
+The Item flow tab follows your item lines (belts, funnels, tunnels, chutes, mechanical arms, basins, presses and other machines, chests, barrels and item vaults) and shows how many items per minute each line can move. A line is a path from a source (a chest, trapped chest, barrel or item vault, or an open belt end) to wherever it ends. Each line has a headline such as "At most 150 items/min" and names the block that limits it. In the 3D view, "By item flow" colours blocks by line, outlines the limiting blocks and puts an arrow on each belt pointing the way items travel. Click a line's name in the Item flow tab to outline its blocks in the 3D view, and click it again to clear the outline.
 
 These are "at most" numbers, not what your build will actually do. They assume full stacks of 64 (unless the file says otherwise, for example a brass funnel's stack size), standard recipe times and 1 item per operation. Those assumptions are marked assumed. Values the file does store, such as a brass funnel's amount, are used as they are and are not marked assumed. Belt speed follows the network's RPM, so a slow or stopped belt gives a lower number or 0.
 

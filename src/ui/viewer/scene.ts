@@ -8,8 +8,11 @@ import { posKey, type BlockReport, type NetworkReport, type Vec3 } from '../../e
 
 export type ViewMode = 'texture' | 'network' | 'status' | 'flow';
 
-/** What the 'flow' mode draws: the (0-based) item line of each block by posKey, and the lines' limiting blocks. */
-export interface FlowView { lineOf: Map<string, number>; limiting: Vec3[] }
+/**
+ * What the 'flow' mode draws: the (0-based) item line of each block by posKey, the lines' limiting blocks, and one
+ * arrow per moving belt range pointing where items travel.
+ */
+export interface FlowView { lineOf: Map<string, number>; limiting: Vec3[]; arrows: { pos: Vec3; dir: Direction }[] }
 
 /** A block to draw: kinetic data from the report when it has any; `props` (block state) orients shafts, cogs and belts. */
 export type ViewerBlock = BlockReport & { props?: Record<string, string> };
@@ -43,6 +46,7 @@ const NON_KINETIC = '#9aa0a8';
 const BOTTLENECK = '#f2c200';
 const SELECTED = '#ff3fb4';
 const HIGHLIGHT = '#00c8e6';
+const ARROW = '#1d2433';
 
 /** Deterministic, well-spread colour for a network id. */
 export function networkColour(id: number): THREE.Color {
@@ -97,6 +101,16 @@ function makeGeometry(shape: Shape): THREE.BufferGeometry {
     }
   }
 }
+
+/** Rotation taking local +Y to the given direction (arrows). */
+const ARROW_ROT: Record<Direction, THREE.Matrix4> = {
+  east: new THREE.Matrix4().makeRotationZ(-Math.PI / 2),
+  west: new THREE.Matrix4().makeRotationZ(Math.PI / 2),
+  south: new THREE.Matrix4().makeRotationX(Math.PI / 2),
+  north: new THREE.Matrix4().makeRotationX(-Math.PI / 2),
+  up: new THREE.Matrix4(),
+  down: new THREE.Matrix4().makeRotationX(Math.PI),
+};
 
 /** Rotation taking local +Y to the given axis. */
 const ROT: Record<Axis, THREE.Matrix4> = {
@@ -236,6 +250,25 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
   selectedBox.visible = false;
   scene.add(selectedBox);
   const highlightMat = new THREE.LineBasicMaterial({ color: HIGHLIGHT, depthTest: false, transparent: true });
+  // Flow-mode belt arrows: one instanced cone mesh, outside `world` so clicks pass through them.
+  const arrowGeo = new THREE.ConeGeometry(0.16, 0.55, 12);
+  const arrowMat = new THREE.MeshBasicMaterial({ color: ARROW });
+  let arrowMesh: THREE.InstancedMesh | undefined;
+  function setArrows(arrows: { pos: Vec3; dir: Direction }[]) {
+    if (arrowMesh) { scene.remove(arrowMesh); arrowMesh.dispose(); arrowMesh = undefined; }
+    if (!arrows.length) return;
+    const mesh = new THREE.InstancedMesh(arrowGeo, arrowMat, arrows.length);
+    const m = new THREE.Matrix4();
+    arrows.forEach((a, i) => {
+      // the cone points +Y; lie it flat along the travel direction, just above the belt (belt top at +0.625)
+      m.copy(ARROW_ROT[a.dir]).setPosition(a.pos[0] + 0.5, a.pos[1] + 0.8, a.pos[2] + 0.5);
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    arrowMesh = mesh;
+    scene.add(mesh);
+  }
   const highlights = new THREE.Group();
   scene.add(highlights);
 
@@ -375,6 +408,7 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
 
   function applyMode(mode: ViewMode, networks: NetworkReport[] | undefined, flow: FlowView | undefined) {
     for (const g of outlines.children.slice()) outlines.remove(g);
+    setArrows(mode === 'flow' ? flow?.arrows ?? [] : []);
     if (mode === 'texture') {
       for (const g of groups) {
         g.mesh!.material = textureMaterial(g.id, g.shape);
@@ -545,6 +579,9 @@ export function createScene(canvas: HTMLCanvasElement): ViewerScene {
       bottleneckMat.dispose();
       selectedMat.dispose();
       highlightMat.dispose();
+      setArrows([]);
+      arrowGeo.dispose();
+      arrowMat.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       pickCb = undefined;

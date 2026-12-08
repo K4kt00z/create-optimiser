@@ -68,6 +68,8 @@ test('3D mode by item flow', async ({ page }) => {
   await page.getByRole('button', { name: 'By item flow' }).click();
   await expect(page.locator('.viewer[data-mode="flow"]')).toBeVisible();
   await expect(page.getByLabel('Item flow colours')).toContainText('Line 1');
+  // one travel-direction arrow per belt range (the press cuts the belt in two)
+  await expect(page.locator('.viewer')).toHaveAttribute('data-arrows', '2');
 });
 
 // flow_press_line with the press driven by a water wheel without FlowScore (assumed full flow: 8 RPM ≈ 4.98/min).

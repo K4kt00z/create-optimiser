@@ -146,9 +146,10 @@ describe('analyzeFlow: report details', () => {
     expect(r.warnings).toEqual([]);
   });
 
-  it('flow_press_line: one direction arrow per belt range, at its middle segment, pointing where items travel', async () => {
+  it('flow_press_line: one direction arrow per belt range, at its middle segment (rounded back), pointing where items travel', async () => {
     const r = run(await load('flow_press_line'));
-    expect(r.arrows).toEqual([{ pos: [2, 0, 1], dir: 'east', line: 0 }, { pos: [5, 0, 1], dir: 'east', line: 0 }]);
+    // not on a range's last segment where a funnel or tunnel may sit above (unless the range is one segment)
+    expect(r.arrows).toEqual([{ pos: [2, 0, 1], dir: 'east', line: 0 }, { pos: [4, 0, 1], dir: 'east', line: 0 }]);
   });
 
   it('flow_funnel_vault: the 2-block vault gets a rate on both blocks', async () => {

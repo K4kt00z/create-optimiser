@@ -61,7 +61,10 @@ export interface FlowReport {
    * bound counts on not-followed feeds (FlowLine.ifFedFully).
    */
   blockRates: { pos: Vec3; line: number; itemsPerMin: number; ifFedFully?: true }[];
-  /** One per moving belt range of a line, at its middle segment: the direction items travel (for the 3D view). */
+  /**
+   * One per moving belt range of a line, at its middle segment (rounded towards the start, so not on the last segment,
+   * where a funnel or tunnel may sit): the direction items travel (for the 3D view).
+   */
   arrows: { pos: Vec3; dir: Direction; line: number }[];
   warnings: Warning[];
 }
@@ -115,7 +118,7 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
     else delete line.fedFrom;
     for (const i of r.nodes) {
       const n = g.nodes[i];
-      if (n.kind === 'belt' && n.dir) arrows.push({ pos: n.blocks[Math.floor(n.blocks.length / 2)], dir: n.dir, line: r.id });
+      if (n.kind === 'belt' && n.dir) arrows.push({ pos: n.blocks[Math.floor((n.blocks.length - 1) / 2)], dir: n.dir, line: r.id });
     }
     if (r.atMost !== null) {
       for (const i of r.nodes) {

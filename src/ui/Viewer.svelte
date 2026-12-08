@@ -74,7 +74,11 @@
       const have = lineOf.get(k);
       if (have === undefined || b.line < have) lineOf.set(k, b.line);
     }
-    return { lineOf, limiting: f.lines.flatMap((l) => (l.limitedByBlocks ?? []).map((b) => b.pos)) };
+    return {
+      lineOf,
+      limiting: f.lines.flatMap((l) => (l.limitedByBlocks ?? []).map((b) => b.pos)),
+      arrows: f.arrows.map((a) => ({ pos: a.pos, dir: a.dir })),
+    };
   });
 
   $effect(() => {
@@ -105,7 +109,8 @@
   });
 </script>
 
-<div class="viewer" bind:this={host} data-ready={ready ? 'true' : undefined} data-mode={mode} data-highlighted={highlight.length}>
+<div class="viewer" bind:this={host} data-ready={ready ? 'true' : undefined} data-mode={mode} data-highlighted={highlight.length}
+  data-arrows={mode === 'flow' && ready ? (flowView?.arrows.length ?? 0) : undefined}>
   <div class="modes" role="group" aria-label="Colour blocks">
     {#each MODES as m (m.id)}
       <button
