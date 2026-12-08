@@ -13,11 +13,19 @@ import type { CapSource, FlowGraph } from './types';
  *   fill it and an entry of the lines that empty it.
  *
  * Flow model: maximize the flow into the exits subject to node capacities (node-split in→out ≤ capacity), conservation
- * and, at every fixed-share node with k outputs (continues count as outputs), equal flow on each output. Without
- * fixed-share nodes this is a plain max-flow (Dinic); with them a linear program (lp.ts). A fixed splitter with a
- * blocked branch therefore passes nothing: the v3a spec model (Create itself skips outputs that do not accept), so such
- * a line is marked `assumed`, and when nothing else limits it the dead branch's first node is the limiting group
- * (combined = the line's value, share = k); solveFlow gives that node the reason 'leads nowhere' if it has none.
+ * and, at every fixed-share node with k outputs (continues count as outputs), a fixed share of its flow on each output:
+ * equal (brass tunnel FORCED_SPLIT / FORCED_ROUND_ROBIN, arm FORCED_ROUND_ROBIN), or part_i / Σparts from FlowNode.parts
+ * (andesite tunnel: 1/64 per side flap, the rest forward). Without fixed-share nodes this is a plain max-flow (Dinic);
+ * with them a linear program (lp.ts). A fixed splitter with a blocked branch passes nothing (the forced modes wait for
+ * the output; an andesite tunnel's stack stalls), so such a line is marked `assumed`, and when nothing else limits it
+ * the dead branch's first node is the limiting group (combined = the line's value, share = k, with part / den for
+ * unequal shares); solveFlow gives that node the reason 'leads nowhere' if it has none. A line that delivers 0 with no
+ * saturated node names its dead ends (reachable nodes without an output: 'leads nowhere', or 'no valid deposit point'
+ * for an arm).
+ *
+ * Feeds (not-followed blocks) are unlimited supply. When they raise a line's bound above what its followed sources
+ * give (re-solved without feeds, storages at their followed supply), the line is `ifFedFully` and `followed` holds the
+ * bound from followed sources.
  *
  * Storage supply: what one joint flow problem over everything upstream of a cut storage X can deliver into X (all
  * upstream lines together; other cut storages pass items on and may keep them; every exit may take items; objective =
