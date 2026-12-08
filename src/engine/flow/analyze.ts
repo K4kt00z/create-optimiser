@@ -1,6 +1,6 @@
 import type { AnalysisReport, Schematic, Vec3, Warning } from '../types';
 import { buildFlowGraph } from './graph';
-import { solveFlow, type LineResult } from './solve';
+import { solveFlow, type Limit, type LineResult } from './solve';
 import type { CapSource, FlowGraph, FlowKind } from './types';
 
 /*
@@ -16,7 +16,12 @@ import type { CapSource, FlowGraph, FlowKind } from './types';
 export interface FlowPathStep { kind: FlowKind; id: string; pos: Vec3; reason?: string }
 export interface LimitingBlock { id: string; pos: Vec3; capacity: number; source: CapSource; reason?: string }
 
-export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies'> {
+/** An other limit with its nodes resolved to blocks (each node's first block), for display. */
+export type OtherLimit = Limit & { blocks: { id: string; pos: Vec3 }[] };
+
+export interface FlowLine extends Omit<LineResult, 'flows' | 'supplies' | 'otherLimits'> {
+  /** up to 3, see LineResult.otherLimits; `blocks` = the nodes' first blocks */
+  otherLimits: OtherLimit[];
   /**
    * `atMost`: at most this many items/min. null = not analysed (a loop); Infinity = no finite limit among the followed
    * blocks (e.g. items entering from outside straight into a chest).
@@ -70,7 +75,10 @@ export function analyzeFlow(s: Schematic, report: AnalysisReport): FlowReport {
     const line: FlowLine = {
       ...rest,
       atMost: r.atMost === null ? null : roundRate(r.atMost),
-      otherLimits: r.otherLimits.map(roundLimit),
+      otherLimits: r.otherLimits.map((l) => ({
+        ...roundLimit(l),
+        blocks: l.nodes.map((i) => ({ id: g.nodes[i].blockId, pos: g.nodes[i].blocks[0] })),
+      })),
       path: pathOf(g, r, carry),
     };
     if (r.limitedBy) {

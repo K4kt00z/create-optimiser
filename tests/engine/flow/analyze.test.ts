@@ -41,6 +41,9 @@ describe('analyzeFlow: report details', () => {
     expect(l.limitedBy?.combined).toBe(38.71);
     expect(l.limitedByBlocks).toEqual([{ id: 'create:mechanical_press', pos: [3, 2, 1], capacity: 38.71, source: 'assumed' }]);
     expect(l.otherLimits.map((o) => o.combined)).toEqual([150, 10240, 10240]);
+    expect(l.otherLimits.map((o) => o.blocks)).toEqual([
+      [{ id: 'create:andesite_belt_funnel', pos: [1, 1, 1] }], [{ id: 'create:belt', pos: [1, 0, 1] }], [{ id: 'create:belt', pos: [4, 0, 1] }],
+    ]);
     expect(l.path.map((p) => p.kind)).toEqual(['storage', 'funnel', 'belt', 'machine', 'belt', 'funnel', 'storage']);
     expect(l.path[0]).toEqual({ kind: 'storage', id: 'minecraft:chest', pos: [0, 1, 1] });
     expect('flows' in l).toBe(false);
