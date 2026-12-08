@@ -1,0 +1,207 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { analyze } from '../../../src/engine/analyze';
+import { analyzeFlow, roundRate, type FlowReport } from '../../../src/engine/flow/analyze';
+import { parseSchematic } from '../../../src/engine/nbt/parse';
+import { posKey, type BlockInstance, type Schematic, type Vec3 } from '../../../src/engine/types';
+import { fixtures, FIXTURE_DIR } from '../../fixtures-src/fixtures';
+import { belt, motor, sch, type B } from './helpers';
+
+const load = (name: string) => parseSchematic(new Uint8Array(readFileSync(resolve(FIXTURE_DIR, `${name}.nbt`))));
+const run = (s: Schematic): FlowReport => analyzeFlow(s, analyze(s));
+const rateAt = (r: FlowReport, p: Vec3) => r.blockRates.filter((x) => posKey(x.pos) === posKey(p));
+
+describe('analyzeFlow: fixtures', () => {
+  for (const f of fixtures.filter((x) => x.expected.flow)) {
+    it(f.name, async () => {
+      const s = await load(f.name);
+      expect(s.blocks).toHaveLength(f.spec.blocks.length); // fixture file is current
+      const r = run(s);
+      const want = f.expected.flow!.lines;
+      expect(r.lines).toHaveLength(want.length);
+      want.forEach((w, i) => {
+        const l = r.lines[i];
+        expect(l.atMost).toBe(w.atMost);
+        if (w.limitedBy) expect(l.limitedByBlocks?.map((b) => ({ id: b.id, pos: b.pos }))).toEqual(w.limitedBy);
+        if (w.share !== undefined) expect(l.limitedBy?.share).toEqual({ of: w.share });
+        else expect(l.limitedBy?.share).toBeUndefined();
+        if (w.assumed !== undefined) expect(l.assumed).toBe(w.assumed);
+        if (w.partial) expect(l.partial.map((p) => ({ kind: p.kind, id: p.id }))).toEqual(w.partial);
+        if (w.path) expect(l.path.map((p) => p.id)).toEqual(w.path);
+      });
+    });
+  }
+});
+
+describe('analyzeFlow: report details', () => {
+  it('flow_press_line: limiting block with capacity and source, block rates along the line, rounded', async () => {
+    const r = run(await load('flow_press_line'));
+    const l = r.lines[0];
+    expect(l.limitedBy?.combined).toBe(38.71);
+    expect(l.limitedByBlocks).toEqual([{ id: 'create:mechanical_press', pos: [3, 2, 1], capacity: 38.71, source: 'assumed' }]);
+    expect(l.otherLimits.map((o) => o.combined)).toEqual([150, 10240, 10240]);
+    expect(l.path.map((p) => p.kind)).toEqual(['storage', 'funnel', 'belt', 'machine', 'belt', 'funnel', 'storage']);
+    expect(l.path[0]).toEqual({ kind: 'storage', id: 'minecraft:chest', pos: [0, 1, 1] });
+    expect('flows' in l).toBe(false);
+    // every belt segment of both ranges, the press, both funnels and both storages carry 38.71
+    for (let x = 1; x <= 5; x++) expect(rateAt(r, [x, 0, 1])).toEqual([{ pos: [x, 0, 1], line: 0, itemsPerMin: 38.71 }]);
+    expect(rateAt(r, [3, 2, 1])).toEqual([{ pos: [3, 2, 1], line: 0, itemsPerMin: 38.71 }]);
+    expect(rateAt(r, [6, 1, 1])[0].itemsPerMin).toBe(38.71);
+    expect(r.blockRates).toHaveLength(10); // chest, funnel, 3 + 2 belt segments, press, funnel, vault
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('flow_funnel_vault: the 2-block vault gets a rate on both blocks', async () => {
+    const r = run(await load('flow_funnel_vault'));
+    expect(rateAt(r, [5, 1, 1])[0].itemsPerMin).toBe(2400);
+    expect(rateAt(r, [6, 1, 1])[0].itemsPerMin).toBe(2400);
+  });
+
+  it('flow_tunnel_split: each branch carries one equal share', async () => {
+    const r = run(await load('flow_tunnel_split'));
+    const l = r.lines[0];
+    expect(l.limitedBy).toMatchObject({ combined: 77.42, share: { of: 2 } });
+    expect(rateAt(r, [3, 1, 3])[0].itemsPerMin).toBe(77.42);
+    expect(rateAt(r, [3, 2, 1])[0].itemsPerMin).toBe(38.71);
+    expect(rateAt(r, [3, 2, 5])[0].itemsPerMin).toBe(38.71);
+    // the outside nodes are not blocks of the schematic
+    expect(r.blockRates.some((b) => b.pos[2] < 0 || b.pos[2] >= 8)).toBe(false);
+    expect(l.path[l.path.length - 1].kind).toBe('outside');
+  });
+
+  it('flow_unsupported_end: a not-followed end is a partial marker with its position', async () => {
+    const l = run(await load('flow_unsupported_end')).lines[0];
+    expect(l.partial).toEqual([{ kind: 'continues', pos: [4, 0, 1], id: 'create:weighted_ejector' }]);
+  });
+
+  it('a storage chain: the second line is fed from the first, both paths show the chest', () => {
+    // chest A → andesite belt funnel → belt → pulling funnel → chest X → andesite belt funnel → belt → press → funnel → vault
+    const s = sch([
+      ...belt([1, 1, 1], 3, 'east'), motor([1, 1, 0], 'south', -64),
+      { pos: [0, 2, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [1, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+      { pos: [3, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'west', shape: 'retracted', powered: 'false' } },
+      { pos: [4, 2, 1], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      ...belt([5, 1, 1], 4, 'east'), motor([5, 1, 0], 'south', -64),
+      { pos: [5, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+      { pos: [7, 3, 1], id: 'create:mechanical_press', props: { horizontal_facing: 'north' } }, motor([7, 3, 0], 'south', 64),
+      { pos: [8, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'west', shape: 'retracted', powered: 'false' } },
+      { pos: [9, 2, 1], id: 'create:item_vault', props: { axis: 'x' } },
+    ], [10, 5, 3]);
+    const r = run(s);
+    expect(r.lines).toHaveLength(2);
+    const [a, b] = r.lines;
+    expect(a.atMost).toBe(150);
+    expect(a.path.map((p) => p.id)).toEqual(['minecraft:chest', 'create:andesite_belt_funnel', 'create:belt', 'create:andesite_belt_funnel', 'minecraft:chest']);
+    expect(a.path[4].pos).toEqual([4, 2, 1]);
+    expect(b.atMost).toBe(38.71);
+    expect(b.fedFrom).toEqual({ storage: [4, 2, 1], line: 0, lines: [0], atMost: 150 });
+    expect(b.path[0]).toEqual({ kind: 'storage', id: 'minecraft:chest', pos: [4, 2, 1] });
+    // the chest between the lines is in neither line's block rates
+    expect(rateAt(r, [4, 2, 1])).toEqual([]);
+  });
+
+  it('a funnel on a creative crate is an entry: fed fully, limited by the funnel', () => {
+    const s = sch([
+      ...belt([1, 1, 1], 3, 'east'), motor([1, 1, 0], 'south', -64),
+      { pos: [0, 2, 1], id: 'create:creative_crate' },
+      { pos: [1, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'east', shape: 'retracted', powered: 'false' } },
+    ], [5, 4, 3]);
+    const l = run(s).lines[0];
+    expect(l.atMost).toBe(150);
+    expect(l.ifFedFully).toBe(true);
+    expect(l.partial).toEqual([{ kind: 'fed_by', pos: [0, 2, 1], id: 'create:creative_crate' }]);
+    expect(l.limitedByBlocks?.map((b) => b.id)).toEqual(['create:andesite_belt_funnel']);
+  });
+
+  it('a loop line has a path (cycle broken at its lowest node) and no rates', () => {
+    // four belts in a square, each ending onto the next one's start; a chest + pushing belt funnel loads the first
+    const s = sch([
+      ...belt([1, 1, 1], 3, 'east'), motor([1, 1, 0], 'south', -64),
+      ...belt([4, 1, 1], 3, 'south'), motor([5, 1, 1], 'west', -64),
+      ...belt([4, 1, 4], 3, 'west'), motor([4, 1, 5], 'north', -64),
+      ...belt([1, 1, 4], 3, 'north'), motor([0, 1, 4], 'east', -64),
+      { pos: [2, 2, 0], id: 'minecraft:chest', props: { facing: 'north', type: 'single' } },
+      { pos: [2, 2, 1], id: 'create:andesite_belt_funnel', props: { horizontal_facing: 'south', shape: 'pushing', powered: 'false' } },
+    ], [6, 4, 6]);
+    const r = run(s);
+    expect(r.lines).toHaveLength(1);
+    const l = r.lines[0];
+    expect(l.atMost).toBeNull();
+    expect(l.partial).toEqual([{ kind: 'loop', pos: [1, 1, 1], id: 'create:belt' }]);
+    expect(l.path.map((p) => p.pos)).toEqual([[2, 2, 0], [2, 2, 1], [1, 1, 1], [4, 1, 1], [4, 1, 4], [1, 1, 4]]);
+    expect(r.blockRates).toEqual([]);
+  });
+});
+
+describe('roundRate', () => {
+  it('snaps LP noise to integers, otherwise keeps 2 decimals', () => {
+    expect(roundRate(150.0000000001)).toBe(150);
+    expect(roundRate(149.9999999999)).toBe(150);
+    expect(roundRate(38.70967741935484)).toBe(38.71);
+    expect(roundRate(171.42857142857142)).toBe(171.43);
+    expect(roundRate(-1e-12)).toBe(0);
+    expect(Object.is(roundRate(-1e-12), -0)).toBe(false);
+    expect(roundRate(Infinity)).toBe(Infinity);
+  });
+});
+
+/**
+ * 200,000 stone + ~2,000 logistics blocks. 10 units, each: chest → brass belt funnel → 40-belt → brass tunnel (SPLIT) on
+ * the last segment → two side belts → pulling belt funnels → chests X and Y; X and Y each feed a press line
+ * (andesite belt funnel → 70-belt under 10 presses → pulling belt funnel → item vault). 20 press lines downstream of fixed splitters.
+ */
+function largeBuild(): Schematic {
+  const blocks: B[] = [];
+  const W = 500, D = 400;
+  for (let x = 0; x < W; x++) for (let z = 0; z < D; z++) blocks.push({ pos: [x, 0, z], id: 'minecraft:stone' });
+  const chest = (pos: Vec3): B => ({ pos, id: 'minecraft:chest', props: { facing: 'north', type: 'single' } });
+  const funnel = (pos: Vec3, facing: string, brass = false): B =>
+    ({ pos, id: brass ? 'create:brass_belt_funnel' : 'create:andesite_belt_funnel', props: { horizontal_facing: facing, shape: 'retracted', powered: 'false' } });
+  const M = 40, K = 70;
+  const pressLine = (x0: number, z: number) => {
+    // chest at (x0, 2, z) is the source; the line runs east from x0 + 1
+    blocks.push(funnel([x0 + 1, 2, z], 'east'), ...belt([x0 + 1, 1, z], K, 'east'), motor([x0 + 1, 1, z - 1], 'south', -64));
+    blocks.push(motor([x0 + 10, 3, z], 'east', 64));
+    for (let k = 0; k < 10; k++) {
+      blocks.push({ pos: [x0 + 11 + 2 * k, 3, z], id: 'create:mechanical_press', props: { horizontal_facing: 'east' } });
+      if (k < 9) blocks.push({ pos: [x0 + 12 + 2 * k, 3, z], id: 'create:shaft', props: { axis: 'x' } });
+    }
+    blocks.push(funnel([x0 + K, 2, z], 'west'), { pos: [x0 + K + 1, 2, z], id: 'create:item_vault', props: { axis: 'x' } });
+  };
+  for (let u = 0; u < 10; u++) {
+    const c = 11 * u + 6;
+    blocks.push(chest([0, 2, c]), funnel([1, 2, c], 'east', true), ...belt([1, 1, c], M, 'east'), motor([1, 1, c - 1], 'south', -64));
+    blocks.push({ pos: [M, 2, c], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: { ScrollValue: 0 } });
+    blocks.push({ pos: [M + 1, 1, c], id: 'minecraft:stone' });
+    blocks.push(...belt([M, 1, c - 1], 3, 'north'), motor([M - 1, 1, c - 1], 'east', -64), funnel([M, 2, c - 3], 'south'), chest([M, 2, c - 4]));
+    blocks.push(...belt([M, 1, c + 1], 3, 'south'), motor([M - 1, 1, c + 1], 'east', 64), funnel([M, 2, c + 3], 'north'), chest([M, 2, c + 4]));
+    pressLine(M, c - 4);
+    pressLine(M, c + 4);
+  }
+  return sch(blocks, [W, 5, D]);
+}
+
+describe('analyzeFlow: performance', () => {
+  it('large build is fast', () => {
+    const s = largeBuild();
+    const stone = s.blocks.filter((b) => b.id === 'minecraft:stone').length;
+    expect(stone).toBeGreaterThanOrEqual(200_000);
+    const logistics = s.blocks.filter((b) => /belt|funnel|tunnel|chest|vault|press/.test(b.id)).length;
+    expect(logistics).toBeGreaterThanOrEqual(1900);
+    const report = analyze(s);
+    const t0 = performance.now();
+    const r = analyzeFlow(s, report);
+    const ms = performance.now() - t0;
+    console.log(`analyzeFlow: ${ms.toFixed(0)} ms for ${s.blocks.length} blocks (${logistics} logistics)`);
+    expect(r.lines).toHaveLength(30);
+    const press = r.lines.filter((l) => l.limitedByBlocks?.[0]?.id === 'create:mechanical_press');
+    expect(press).toHaveLength(20);
+    for (const l of press) {
+      expect(l.atMost).toBe(38.71);
+      expect(l.fedFrom?.atMost).toBe(3840); // brass tunnel 7680/min split in two
+    }
+    expect(ms).toBeLessThan(2000);
+  }, 20000);
+});
