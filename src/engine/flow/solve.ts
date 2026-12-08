@@ -47,8 +47,11 @@ import type { FlowGraph } from './types';
 export interface Limit {
   nodes: number[];
   combined: number;
-  /** the group is one share of a k-way fixed splitter ("1 of k equal shares, together at most `combined`") */
-  share?: { of: number };
+  /**
+   * The group is one share of a k-way fixed splitter ("1 of k equal shares, together at most `combined`"). For a split
+   * with unequal shares (andesite tunnel) `part` / `den` is the group's branch's share ("gets 62 of every 64 items").
+   */
+  share?: { of: number; part?: number; den?: number };
 }
 export interface LineResult {
   id: number;
@@ -155,8 +158,12 @@ interface Net {
   objective: Set<number>;
   /** > 0: fixed-share element with that many outputs (links + continues) */
   fixedK: number[];
-  /** continues outputs of a fixed-share element (they leave through its sink) */
-  cont: number[];
+  /** per link: its part of a fixed-share element's outputs (1 for an equal split; unused for other elements) */
+  linkPart: number[];
+  /** per element: the parts of its continues outputs (they leave through its sink), summed */
+  contPart: number[];
+  /** per fixed-share element: Σ parts of all its outputs (links + continues); output i carries part_i / den */
+  den: number[];
 }
 interface Sol { value: number; flow: number[]; link: number[] }
 
@@ -182,20 +189,25 @@ function solveLP(net: Net, caps: number[]): Sol {
   const inT: [number, number][][] = caps.map(() => []);
   const outT: [number, number][][] = caps.map(() => []);
   const objective: number[] = [];
+  // A fixed-share element's throughput is one variable y; output i carries (part_i / den) × y (Σ shares = 1).
   const y = net.fixedK.map((f) => (f > 0 ? nVars++ : -1));
-  for (let v = 0; v < k; v++) if (y[v] >= 0) outT[v].push([y[v], net.fixedK[v]]);
+  for (let v = 0; v < k; v++) if (y[v] >= 0) outT[v].push([y[v], 1]);
   for (const s of net.sources) inT[s].push([nVars++, 1]);
   for (const t of net.sinks) {
-    if (y[t] >= 0) { if (net.objective.has(t)) objective[y[t]] = (objective[y[t]] ?? 0) + net.cont[t]; continue; }
+    if (y[t] >= 0) {
+      if (net.objective.has(t)) objective[y[t]] = (objective[y[t]] ?? 0) + net.contPart[t] / net.den[t];
+      continue;
+    }
     const v = nVars++;
     outT[t].push([v, 1]);
     if (net.objective.has(t)) objective[v] = 1;
   }
-  const linkVar = net.links.map(([a, b]) => {
+  const linkVar = net.links.map(([a, b], i): [number, number] => {
+    const w = y[a] >= 0 ? net.linkPart[i] / net.den[a] : 1;
     const v = y[a] >= 0 ? y[a] : nVars++;
     if (y[a] < 0) outT[a].push([v, 1]);
-    inT[b].push([v, 1]);
-    return v;
+    inT[b].push([v, w]);
+    return [v, w];
   });
   const rows: LPRow[] = [];
   for (let v = 0; v < k; v++) {
@@ -205,17 +217,25 @@ function solveLP(net: Net, caps: number[]): Sol {
   const r = maximize({ nVars, objective: Array.from({ length: nVars }, (_, j) => objective[j] ?? 0), rows });
   if (r.value === Infinity) return { value: Infinity, flow: [], link: [] };
   const flow = inT.map((terms) => terms.reduce((s, [j, a]) => s + a * r.x[j], 0));
-  return { value: r.value, flow, link: linkVar.map((v) => r.x[v]) };
+  return { value: r.value, flow, link: linkVar.map(([v, w]) => w * r.x[v]) };
+}
+
+/** Share note of fixed element `a` for branches with these parts: equal split → { of }; unequal → part / den if one part. */
+function shareOf(net: Net, a: number, parts: number[]): Limit['share'] | undefined {
+  const of = net.fixedK[a];
+  if (net.den[a] === of) return { of };
+  return parts.length === 1 ? { of, part: parts[0], den: net.den[a] } : undefined;
 }
 
 /** Limiting group of a solution (see file comment); `share` = blocking splitter's k when the group is one share. */
-function limitGroup(net: Net, caps: number[], sol: Sol): { elems: number[]; share?: number } {
+function limitGroup(net: Net, caps: number[], sol: Sol): { elems: number[]; share?: Limit['share'] } {
   const k = caps.length;
   const S = 2 * k, T = 2 * k + 1;
   const adj: number[][] = Array.from({ length: 2 * k + 2 }, () => []);
   const radj: number[][] = Array.from({ length: 2 * k + 2 }, () => []);
   const edge = (a: number, b: number) => { adj[a].push(b); radj[b].push(a); };
   const branches: number[][] = caps.map(() => []);
+  const branchPart: number[][] = caps.map(() => []);
   for (const s of net.sources) edge(S, 2 * s);
   for (let v = 0; v < k; v++) {
     if (sol.flow[v] < caps[v] - tol(caps[v])) edge(2 * v, 2 * v + 1);
@@ -223,7 +243,7 @@ function limitGroup(net: Net, caps: number[], sol: Sol): { elems: number[]; shar
     if (net.objective.has(v) && !(net.fixedK[v] > 0)) edge(2 * v + 1, T);
   }
   net.links.forEach(([a, b], i) => {
-    if (net.fixedK[a] > 0) { branches[a].push(b); return; }
+    if (net.fixedK[a] > 0) { branches[a].push(b); branchPart[a].push(net.linkPart[i]); return; }
     edge(2 * a + 1, 2 * b);
     if (sol.link[i] > tol(0)) edge(2 * b, 2 * a + 1);
   });
@@ -268,14 +288,17 @@ function limitGroup(net: Net, caps: number[], sol: Sol): { elems: number[]; shar
   for (const [u, w] of net.links) out[u].push(w);
   for (const a of blocked.sort((x, y) => x - y)) {
     const behind = new Int32Array(k);
-    for (const b of branches[a]) {
+    const parts = new Set<number>();
+    branches[a].forEach((b, j) => {
       const s = new Uint8Array(k);
       const bq = [b];
       s[b] = 1;
       for (let i = 0; i < bq.length; i++) for (const w of out[bq[i]]) if (!s[w] && w !== a) { s[w] = 1; bq.push(w); }
-      for (const v of elems) if (s[v]) behind[v]++;
-    }
-    if (elems.length > 0 && elems.every((v) => behind[v] === 1)) return { elems, share: net.fixedK[a] };
+      for (const v of elems) if (s[v]) { behind[v]++; parts.add(branchPart[a][j]); }
+    });
+    if (elems.length === 0 || !elems.every((v) => behind[v] === 1)) continue;
+    const share = shareOf(net, a, [...parts]);
+    if (share) return { elems, share };
   }
   return { elems };
 }
@@ -294,6 +317,20 @@ export function solveFlow(g: FlowGraph): LineResult[] {
   const fixedK = (i: number) => {
     const k = g.out[i].length + (contOf.get(i)?.length ?? 0);
     return g.nodes[i].split === 'fixed' && g.out[i].length > 0 ? k : 0;
+  };
+  /** parts of node i's out-edge j / of its continues (1 each unless the node has `parts`) */
+  const outPart = (i: number, j: number) => g.nodes[i].parts?.out[j] ?? 1;
+  const contPart = (i: number) => {
+    const p = g.nodes[i].parts?.cont;
+    const n = contOf.get(i)?.length ?? 0;
+    let sum = 0;
+    for (let j = 0; j < n; j++) sum += p?.[j] ?? 1;
+    return sum;
+  };
+  const den = (i: number) => {
+    let sum = contPart(i);
+    for (let j = 0; j < g.out[i].length; j++) sum += outPart(i, j);
+    return sum;
   };
   const pos = (i: number): Vec3 => g.nodes[i].blocks[0];
 
@@ -353,14 +390,19 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     U.sort((a, b) => a - b);
     const el = new Map(U.map((v, i) => [v, i]));
     const links: [number, number][] = [];
-    for (const v of U) if (v !== x) for (const w of g.out[v]) if (el.has(w)) links.push([el.get(v)!, el.get(w)!]);
+    const linkPart: number[] = [];
+    for (const v of U) {
+      if (v !== x) g.out[v].forEach((w, j) => { if (el.has(w)) { links.push([el.get(v)!, el.get(w)!]); linkPart.push(outPart(v, j)); } });
+    }
     const net: Net = {
       node: U, links,
       sources: U.filter(isSource).map((v) => el.get(v)!),
       sinks: new Set(U.filter((v) => isExit(v) || isCut(v)).map((v) => el.get(v)!)),
       objective: new Set([el.get(x)!]),
       fixedK: U.map((v) => (v === x ? 0 : fixedK(v))),
-      cont: U.map((v) => contOf.get(v)?.length ?? 0),
+      linkPart,
+      contPart: U.map(contPart),
+      den: U.map(den),
     };
     const caps = U.map((v) => (isCut(v) ? Infinity : g.nodes[v].capacity));
     const sol = solveNet(net, caps);
@@ -413,18 +455,21 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       entryIdx.set(c, node.length); node.push(c); caps.push(amount);
     }
     const links: [number, number][] = [];
-    for (const i of nodes) for (const w of g.out[i]) {
+    const linkPart: number[] = [];
+    for (const i of nodes) g.out[i].forEach((w, j) => {
       const b = idx.get(w) ?? exitIdx.get(w);
-      if (b !== undefined) links.push([idx.get(i)!, b]);
-    }
-    for (const [c, e] of entryIdx) for (const w of g.out[c]) if (lineOf[w] === l) links.push([e, idx.get(w)!]);
+      if (b !== undefined) { links.push([idx.get(i)!, b]); linkPart.push(outPart(i, j)); }
+    });
+    for (const [c, e] of entryIdx) for (const w of g.out[c]) if (lineOf[w] === l) { links.push([e, idx.get(w)!]); linkPart.push(1); }
     const sinks = new Set([...nodes.filter(isExit).map((i) => idx.get(i)!), ...exitIdx.values()]);
     const net: Net = {
       node, links,
       sources: [...nodes.filter(isSource).map((i) => idx.get(i)!), ...entryIdx.values()],
       sinks, objective: sinks,
       fixedK: node.map((v, e) => (e < nodes.length ? fixedK(v) : 0)),
-      cont: node.map((v, e) => (e < nodes.length ? contOf.get(v)?.length ?? 0 : 0)),
+      linkPart,
+      contPart: node.map((v, e) => (e < nodes.length ? contPart(v) : 0)),
+      den: node.map((v, e) => (e < nodes.length ? den(v) : 1)),
     };
 
     const main = solveNet(net, caps);
@@ -433,17 +478,18 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       const gr = limitGroup(net, c, sol);
       if (gr.elems.length === 0) return { elems: [] };
       const limit: Limit = { nodes: gr.elems.map((e) => node[e]).sort((a, b) => a - b), combined: sol.value };
-      if (gr.share) limit.share = { of: gr.share };
+      if (gr.share) limit.share = gr.share;
       return { limit, elems: gr.elems };
     };
     const dead = deadBranches(net, caps);
     let first = limitOf(main, caps);
     // A dead branch carries no flow, so nothing saturates: name the branch's first node (lowest splitter, then branch).
     if (!first.limit && main.value !== Infinity && dead.length > 0) {
-      const [a, b] = dead[0];
+      const [a, b, part] = dead[0];
       const nb = g.nodes[node[b]];
       nb.reason ??= 'leads nowhere';
-      first = { limit: { nodes: [node[b]], combined: main.value, share: { of: net.fixedK[a] } }, elems: [b] };
+      const share = shareOf(net, a, [part]);
+      first = { limit: { nodes: [node[b]], combined: main.value, ...(share ? { share } : {}) }, elems: [b] };
     }
     const otherLimits: Limit[] = [];
     let cur = caps;
@@ -471,10 +517,10 @@ export function solveFlow(g: FlowGraph): LineResult[] {
 }
 
 /**
- * Dead branches [fixed element, branch element]: no sink can be reached from the branch through elements with
- * capacity > 0. Sorted by splitter, then branch.
+ * Dead branches [fixed element, branch element, the branch's part]: no sink can be reached from the branch through
+ * elements with capacity > 0. Sorted by splitter, then branch.
  */
-function deadBranches(net: Net, caps: number[]): [number, number][] {
+function deadBranches(net: Net, caps: number[]): [number, number, number][] {
   const k = caps.length;
   const rin: number[][] = caps.map(() => []);
   for (const [a, b] of net.links) rin[b].push(a);
@@ -482,7 +528,10 @@ function deadBranches(net: Net, caps: number[]): [number, number][] {
   const q: number[] = [];
   for (const t of net.sinks) if (caps[t] > EPS) { drains[t] = 1; q.push(t); }
   for (let i = 0; i < q.length; i++) for (const p of rin[q[i]]) if (!drains[p] && caps[p] > EPS) { drains[p] = 1; q.push(p); }
-  return net.links.filter(([a, b]) => net.fixedK[a] > 0 && !drains[b]).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  return net.links
+    .map(([a, b], i): [number, number, number] => [a, b, net.linkPart[i]])
+    .filter(([a, b]) => net.fixedK[a] > 0 && !drains[b])
+    .sort((x, y) => x[0] - y[0] || x[1] - y[1]);
 }
 
 /** Lowest node id on a cycle found within line `l`, if any (iterative DFS). */

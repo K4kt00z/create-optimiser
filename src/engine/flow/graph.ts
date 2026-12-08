@@ -714,8 +714,10 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
       // BeltTunnelInteractionHandler.flapTunnelsAndCheckIfStuck (BeltTunnelInteractionHandler.java:63-98): on a junction
       // whose axis is the belt's, one item per side flap goes to the block beside the belt below; the rest continues.
       // Only stacks of more than one item are split (:65); the full-stack assumption (Global Constraints) covers that.
+      // Shares: andesiteShares.
+      // Split and shares are set once the side outputs are known (andesiteShares).
       const node = addNode(ctx, {
-        kind: 'tunnel', blockId: b.id, blocks: [b.pos], capacity: onBelt ? Infinity : 0, source: 'file', split: 'fixed',
+        kind: 'tunnel', blockId: b.id, blocks: [b.pos], capacity: onBelt ? Infinity : 0, source: 'file', split: 'overflow',
         ...(onBelt ? {} : { reason: 'not on a belt' }),
       });
       tunnelEntry.set(k, node);
@@ -839,8 +841,17 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
 
   // Tunnel side outputs: the block beside the belt segment below, taking direct input from that side
   // (BeltTunnelInteractionHandler.java:74-87; BrassTunnelBlockEntity.addValidOutputsOf :521-563). No ejection sideways.
+  // Andesite tunnels: remember which outputs are side flaps (they get 1 item per stack, see andesiteShares).
+  const andesiteSides = new Map<number, { nodes: Set<number>; conts: Set<FlowGraph['continues'][number]> }>();
   for (const { from, b, dirs } of tunnelSideOutputs) {
+    const outBefore = new Set(ctx.out[from]);
+    const contBefore = ctx.continues.length;
     for (const d of dirs) insertInto(ctx, from, rel(rel(b.pos, 'down'), d), d, 'side');
+    if (ctx.nodes[from].blockId !== ANDESITE_TUNNEL) continue;
+    const side = andesiteSides.get(from) ?? { nodes: new Set<number>(), conts: new Set() };
+    for (const w of ctx.out[from]) if (!outBefore.has(w)) side.nodes.add(w);
+    for (const c of ctx.continues.slice(contBefore)) side.conts.add(c);
+    andesiteSides.set(from, side);
   }
 
   // Belts: walk the ranges in travel order (BeltInventory.tick, BeltInventory.java:80-233). Each range ends at a segment
@@ -960,6 +971,8 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     insertIntoInventory(ctx, ctx.nodeAt.get(posKey(b.pos))!, rel(rel(b.pos, 'down'), f));
   }
 
+  andesiteShares(ctx, andesiteSides);
+
   // Entries: storage with outgoing edges and none incoming; open ends pointing in.
   const entries: number[] = [];
   ctx.nodes.forEach((n, i) => {
@@ -967,6 +980,39 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
   });
 
   return { nodes: ctx.nodes, out: ctx.out, in: ctx.in, entries, feeds: ctx.feeds, continues: ctx.continues, warnings: ctx.warnings };
+}
+
+/** Stack size the andesite tunnel split assumes (full stacks, Global Constraints). */
+const ANDESITE_TUNNEL_STACK = 64;
+
+/**
+ * Andesite tunnel shares (BeltTunnelInteractionHandler.flapTunnelsAndCheckIfStuck, BeltTunnelInteractionHandler.java:
+ * 63-98): every stack of more than one item passing the junction gives 1 item to each side flap that accepts, and the
+ * rest continues forward; a side whose DirectBeltInput refuses the item stalls the stack (:84-85). Under the full-stack
+ * assumption each of the k side outputs gets 1/64 of the tunnel's flow and the forward output (64 − k)/64: a fixed
+ * split with `parts`, source 'assumed'. A dead side stalls the tunnel (the solver's dead-branch rule). Without a forward
+ * output (the belt end is blocked) the stack never passes: capacity 0. Without side outputs it is a plain pass-through.
+ */
+function andesiteShares(ctx: FlowBuildCtx, sides: Map<number, { nodes: Set<number>; conts: Set<FlowGraph['continues'][number]> }>): void {
+  for (const [node, side] of sides) {
+    const n = ctx.nodes[node];
+    const conts = ctx.continues.filter((c) => c.node === node);
+    const k = side.nodes.size + side.conts.size;
+    if (k === 0) continue;
+    const fwd = ctx.out[node].filter((w) => !side.nodes.has(w)).length + conts.filter((c) => !side.conts.has(c)).length;
+    if (fwd === 0) {
+      if (n.capacity > 0) { n.capacity = 0; n.reason ??= 'forward output blocked'; }
+      continue;
+    }
+    // Integer parts: each side fwd, each forward output (64 − k); Σ = 64 × fwd.
+    const forward = Math.max(1, ANDESITE_TUNNEL_STACK - k);
+    n.split = 'fixed';
+    n.source = 'assumed';
+    n.parts = {
+      out: ctx.out[node].map((w) => (side.nodes.has(w) ? fwd : forward)),
+      cont: conts.map((c) => (side.conts.has(c) ? fwd : forward)),
+    };
+  }
 }
 
 /**

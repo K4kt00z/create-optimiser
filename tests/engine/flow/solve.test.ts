@@ -3,12 +3,13 @@ import { solveFlow, type LineResult } from '../../../src/engine/flow/solve';
 import type { FlowGraph, FlowKind, FlowNode } from '../../../src/engine/flow/types';
 
 /** Hand-built FlowGraphs: node i sits at [i, 0, 0]. */
-type N = { kind?: FlowKind; cap?: number; split?: 'overflow' | 'fixed'; reason?: string; source?: FlowNode['source'] };
+type N = { kind?: FlowKind; cap?: number; split?: 'overflow' | 'fixed'; reason?: string; source?: FlowNode['source']; parts?: FlowNode['parts'] };
 function graph(nodes: N[], edges: [number, number][], extra: Partial<Pick<FlowGraph, 'feeds' | 'continues'>> = {}): FlowGraph {
   const g: FlowGraph = {
     nodes: nodes.map((n, id) => ({
       id, kind: n.kind ?? 'belt', blockId: `create:${n.kind ?? 'belt'}`, blocks: [[id, 0, 0]],
       capacity: n.cap ?? Infinity, source: n.source ?? 'file', split: n.split ?? 'overflow', reason: n.reason,
+      ...(n.parts ? { parts: n.parts } : {}),
     })),
     out: nodes.map(() => []), in: nodes.map(() => []), entries: [],
     feeds: extra.feeds ?? [], continues: extra.continues ?? [], warnings: [],
@@ -271,6 +272,41 @@ describe('solveFlow — storage chains and fixed shares', () => {
     const l = only(r);
     expect(l.atMost).toBeCloseTo(20);
     expect(l.limitedBy).toEqual({ nodes: [3], combined: 20, share: { of: 2 } });
+  });
+
+  it('weighted fixed split (andesite tunnel): forward 62/64 behind a 31 node → 32, named with its share', () => {
+    // 0 → 200 → tunnel 2 → side 3 (→ 6), forward 4 (31 → 6), side 5 (→ 6); parts 1 : 62 : 1
+    const g = graph([S, { cap: 200 }, { kind: 'tunnel', split: 'fixed', parts: { out: [1, 62, 1], cont: [] } }, {}, { cap: 31 }, {}, S],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [2, 5], [3, 6], [4, 6], [5, 6]]);
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBeCloseTo(32, 9);
+    expect(l.limitedBy?.nodes).toEqual([4]);
+    expect(l.limitedBy?.share).toEqual({ of: 3, part: 62, den: 64 });
+  });
+
+  it('weighted fixed split: a slow side (1/64) limits the tunnel to 64 × its capacity', () => {
+    const g = graph([S, { cap: 1000 }, { kind: 'tunnel', split: 'fixed', parts: { out: [1, 62, 1], cont: [] } }, { cap: 2 }, {}, {}, S],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [2, 5], [3, 6], [4, 6], [5, 6]]);
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBeCloseTo(128, 9);
+    expect(l.limitedBy).toMatchObject({ nodes: [3], share: { of: 3, part: 1, den: 64 } });
+  });
+
+  it('weighted fixed split: a continues output takes its own part', () => {
+    // tunnel 2 → forward 3 (→ 4) with part 62, two side continues with part 1 each; the forward 3 is capped at 62
+    const g = graph([S, { cap: 1000 }, { kind: 'tunnel', split: 'fixed', parts: { out: [62], cont: [1, 1] } }, { cap: 62 }, S],
+      [[0, 1], [1, 2], [2, 3], [3, 4]], {
+        continues: [{ node: 2, pos: [7, 7, 7], id: 'create:packager' }, { node: 2, pos: [8, 8, 8], id: 'create:packager' }],
+      });
+    expect(only(solveFlow(g)).atMost).toBeCloseTo(64, 9);
+  });
+
+  it('a dead side of a weighted split stalls the tunnel and is named', () => {
+    const g = graph([S, { cap: 1000 }, { kind: 'tunnel', split: 'fixed', parts: { out: [1, 62, 1], cont: [] } }, { cap: 5 }, {}, {}, S],
+      [[0, 1], [1, 2], [2, 3], [2, 4], [2, 5], [4, 6], [5, 6]]);
+    const l = only(solveFlow(g));
+    expect(l.atMost).toBe(0);
+    expect(l.limitedBy).toEqual({ nodes: [3], combined: 0, share: { of: 3, part: 1, den: 64 } });
   });
 
   it('P6: branches that rejoin into a slower node: that node limits, no share', () => {

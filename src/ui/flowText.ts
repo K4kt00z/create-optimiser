@@ -56,8 +56,13 @@ export function flowHeadline(l: FlowLine): string {
   return s;
 }
 
-const shareNote = (n: number, share: { of: number } | undefined) =>
-  !share ? '' : n === 1 ? ` (1 of ${share.of} equal shares)` : ` (each 1 of ${share.of} equal shares)`;
+function shareNote(n: number, share: { of: number; part?: number; den?: number } | undefined): string {
+  if (!share) return '';
+  if (share.part !== undefined && share.den !== undefined) {
+    return n === 1 ? ` (gets ${share.part} of every ${share.den} items)` : ` (each gets ${share.part} of every ${share.den} items)`;
+  }
+  return n === 1 ? ` (1 of ${share.of} equal shares)` : ` (each 1 of ${share.of} equal shares)`;
+}
 
 /**
  * "Other limits: andesite belt funnel at 1, 1, 1: 150/min · 2 belts at … and …: together 10,240/min", or undefined

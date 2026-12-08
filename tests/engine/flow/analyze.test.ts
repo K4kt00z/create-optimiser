@@ -34,6 +34,32 @@ describe('analyzeFlow: fixtures', () => {
   }
 });
 
+describe('analyzeFlow: final review probes', () => {
+  const chest = (pos: Vec3): B => ({ pos, id: 'minecraft:chest', props: { facing: 'north', type: 'single' } });
+  const bf = (pos: Vec3, facing: string, brass = false, shape = 'retracted'): B => ({
+    pos, id: brass ? 'create:brass_belt_funnel' : 'create:andesite_belt_funnel', props: { horizontal_facing: facing, shape, powered: 'false' },
+  });
+  const press = (pos: Vec3, facing = 'north'): B => ({ pos, id: 'create:mechanical_press', props: { horizontal_facing: facing } });
+  /** chest → brass belt funnel → belt east → cross tunnel at (3,1,3) with free side belts → press 38.71 on the main belt */
+  const crossTunnel = (id: string, nbt?: Record<string, unknown>): B[] => [
+    ...belt([1, 0, 3], 6, 'east'), motor([1, 0, 2], 'south', -64),
+    chest([0, 1, 3]), bf([1, 1, 3], 'east', true),
+    { pos: [3, 1, 3], id, props: { horizontal_axis: 'x', shape: 'cross' }, nbt },
+    press([5, 2, 3]), motor([5, 2, 2], 'south', 64),
+    ...belt([3, 0, 4], 4, 'south'), motor([2, 0, 4], 'east', 64),
+    ...belt([3, 0, 2], 3, 'north'), motor([2, 0, 2], 'east', -64),
+  ];
+
+  it('andesite tunnel: 1 item per side per stack, the rest forward → limited by the press at 38.71 × 64/62', () => {
+    const l = run(sch(crossTunnel('create:andesite_tunnel'), [8, 4, 8])).lines[0];
+    expect(l.atMost).toBe(roundRate((1200 / 31) * 64 / 62));
+    expect(l.atMost).toBeLessThanOrEqual(39.96);
+    expect(l.limitedByBlocks?.map((b) => b.id)).toEqual(['create:mechanical_press']);
+    expect(l.limitedBy?.share).toEqual({ of: 3, part: 62, den: 64 });
+    expect(l.assumed).toBe(true);
+  });
+});
+
 describe('analyzeFlow: report details', () => {
   it('flow_press_line: limiting block with capacity and source, block rates along the line, rounded', async () => {
     const r = run(await load('flow_press_line'));
@@ -246,8 +272,10 @@ describe('analyzeFlow: fix round 1', () => {
     expect(brass.path.find((p) => p.kind === 'tunnel')?.reason).toBeUndefined();
     expect(brass.path.find((p) => p.kind === 'belt' && p.pos[2] === 3)?.reason).toBeUndefined();
     const andesite = run(tunnelSplit((b) => (b.id === 'create:brass_tunnel' ? { ...b, id: 'create:andesite_tunnel', nbt: undefined } : b))).lines[0];
-    expect(andesite.path.find((p) => p.kind === 'tunnel')?.reason).toBeUndefined();
+    // final review: the stack cannot continue forward, so it stalls in the tunnel (side flaps only take 1 item each)
+    expect(andesite.path.find((p) => p.kind === 'tunnel')?.reason).toBe('forward output blocked');
     expect(andesite.path.find((p) => p.kind === 'belt' && p.pos[2] === 3)?.reason).toBe('output blocked by stone');
+    expect(andesite.atMost).toBe(0);
   });
 
   it('[M5] no finite limit among followed blocks: atMost Infinity, no limiting blocks, no rates', () => {

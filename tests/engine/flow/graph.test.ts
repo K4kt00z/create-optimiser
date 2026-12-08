@@ -239,7 +239,7 @@ describe('buildFlowGraph: tunnels', () => {
       tunnel,
     ]);
   }
-  it('andesite tunnel splitting onto two belts → split fixed, outputs = both side belts + continuation', () => {
+  it('andesite tunnel splitting onto two belts → fixed 1 : 62 : 1 shares (assumed), outputs = both side belts + continuation', () => {
     const s = junction({ pos: [3, 1, 2], id: 'create:andesite_tunnel', props: { horizontal_axis: 'x', shape: 'cross' } });
     const r = analyze(s);
     const g = buildFlowGraph(s, r);
@@ -256,12 +256,18 @@ describe('buildFlowGraph: tunnels', () => {
     // continuation: the main belt's end (6,0,2) is empty → ejected, so the tunnel also feeds an outside/exit node
     expect(g.out[t.id].length).toBe(3);
     expect(hasEdge(g, main, south)).toBe(false);
+    // 1 item per side flap per (assumed full) stack, the rest forward
+    expect(t.source).toBe('assumed');
+    expect(t.parts).toEqual({ out: g.out[t.id].map((w) => (w === south.id || w === north.id ? 1 : 62)), cont: [] });
   });
   it('straight andesite tunnel has no side outputs', () => {
     const g = flow(junction({ pos: [3, 1, 2], id: 'create:andesite_tunnel', props: { horizontal_axis: 'x', shape: 'straight' } }));
     const t = at(g, [3, 1, 2]);
     expect(hasEdge(g, t, at(g, [3, 0, 3]))).toBe(false);
     expect(g.out[t.id].length).toBe(1);
+    expect(t.split).toBe('overflow'); // a plain pass-through
+    expect(t.parts).toBeUndefined();
+    expect(t.source).toBe('file');
   });
   it('brass tunnel: capacity per brassTunnelTimer, mode from ScrollValue', () => {
     const mode = (v?: number) => flow(junction({

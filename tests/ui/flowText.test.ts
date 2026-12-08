@@ -50,6 +50,19 @@ describe('flowHeadline', () => {
     expect(flowHeadline(l)).toBe('At most 0 items/min — limited by belt at 1, 0, 0 (1 of 3 equal shares), together at most 0/min');
   });
 
+  it('one unequal share of an andesite tunnel', () => {
+    const l = line({
+      atMost: 39.96,
+      limitedBy: { nodes: [6], combined: 39.96, share: { of: 3, part: 62, den: 64 } },
+      limitedByBlocks: [{ id: PRESS, pos: [5, 2, 3], capacity: 38.71, source: 'assumed' }],
+    });
+    expect(flowHeadline(l)).toBe(
+      'At most ≈40 items/min — limited by mechanical press at 5, 2, 3 (gets 62 of every 64 items), together at most ≈40/min',
+    );
+    expect(otherLimitsText(line({ otherLimits: [{ nodes: [3], combined: 128, share: { of: 3, part: 1, den: 64 }, blocks: [{ id: 'create:belt', pos: [3, 0, 4] }] }] })))
+      .toBe('Other limits: belt at 3, 0, 4 (gets 1 of every 64 items): together 128/min');
+  });
+
   it('zero with a reason', () => {
     const zero = (reason: string) => line({
       atMost: 0,

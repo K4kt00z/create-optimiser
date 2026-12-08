@@ -13,6 +13,12 @@ export interface FlowNode {
   capacity: number;
   source: CapSource;
   split: 'overflow' | 'fixed';
+  /**
+   * A fixed split with unequal shares (andesite tunnel): integer parts per output, `out` aligned with FlowGraph.out[id]
+   * and `cont` with this node's entries in FlowGraph.continues (in order). Each output carries part / Σparts of the
+   * node's flow. Absent: every output gets an equal share.
+   */
+  parts?: { out: number[]; cont: number[] };
   /** e.g. 'not moving' */
   reason?: string;
 }
