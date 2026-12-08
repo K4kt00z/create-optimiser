@@ -504,6 +504,16 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       const share = shareOf(net, a, [part]);
       first = { limit: { nodes: [node[b]], combined: main.value, ...(share ? { share } : {}) }, elems: [b] };
     }
+    // Nothing saturates and the line delivers 0: it dead-ends. Name where items stop (the reachable elements without an
+    // output), so the line is never silently 0.
+    if (!first.limit && main.value !== Infinity && main.value <= tol(0)) {
+      const ends = deadEnds(net, caps).filter((e) => e < nodes.length);
+      for (const e of ends) {
+        const n = g.nodes[node[e]];
+        n.reason ??= n.kind === 'arm' && g.out[node[e]].length === 0 && !contOf.has(node[e]) ? 'no valid deposit point' : 'leads nowhere';
+      }
+      if (ends.length > 0) first = { limit: { nodes: ends.map((e) => node[e]).sort((a, b) => a - b), combined: 0 }, elems: [] };
+    }
     const otherLimits: Limit[] = [];
     let cur = caps;
     let lifted = first.elems;
@@ -565,6 +575,17 @@ function deadBranches(net: Net, caps: number[]): [number, number, number][] {
     .map(([a, b], i): [number, number, number] => [a, b, net.linkPart[i]])
     .filter(([a, b]) => net.fixedK[a] > 0 && !drains[b])
     .sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+}
+
+/** Elements reachable from a source through elements with capacity > 0 that are no sink and have no output link. */
+function deadEnds(net: Net, caps: number[]): number[] {
+  const out: number[][] = caps.map(() => []);
+  for (const [a, b] of net.links) out[a].push(b);
+  const seen = new Uint8Array(caps.length);
+  const q = net.sources.filter((s) => caps[s] > EPS);
+  for (const s of q) seen[s] = 1;
+  for (let i = 0; i < q.length; i++) for (const w of out[q[i]]) if (!seen[w] && caps[w] > EPS) { seen[w] = 1; q.push(w); }
+  return q.filter((v) => out[v].length === 0 && !net.sinks.has(v)).sort((a, b) => a - b);
 }
 
 /** Lowest node id on a cycle found within line `l`, if any (iterative DFS). */

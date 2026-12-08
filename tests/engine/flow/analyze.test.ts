@@ -75,6 +75,31 @@ describe('analyzeFlow: final review probes', () => {
     expect(blockRateTexts(r, posKey, posKey([2, 0, 1]))).toEqual(['Items: at most 10,240/min if fed fully (Line 1)']);
   });
 
+  it('a line that dead-ends names where it stops: a depot nothing empties', () => {
+    const l = run(sch([chest([1, 2, 1]),
+      { pos: [1, 1, 1], id: 'create:brass_funnel', props: { facing: 'down', extracting: 'true', powered: 'false' } },
+      { pos: [1, 0, 1], id: 'create:depot' }], [3, 3, 3])).lines[0];
+    expect(l.atMost).toBe(0);
+    expect(l.limitedByBlocks).toEqual([{ id: 'create:depot', pos: [1, 0, 1], capacity: Infinity, source: 'file', reason: 'leads nowhere' }]);
+    expect(flowHeadline(l)).toBe('At most 0 items/min — depot at 1, 0, 1: leads nowhere');
+  });
+
+  it('an arm whose only deposit point is a chest (not a valid point) has no valid deposit point', () => {
+    const cog = (pos: Vec3): B => ({ pos, id: 'create:cogwheel', props: { axis: 'y' } });
+    const l = run(sch([
+      chest([1, 2, 1]),
+      { pos: [1, 1, 1], id: 'create:brass_funnel', props: { facing: 'down', extracting: 'true', powered: 'false' } },
+      { pos: [1, 0, 1], id: 'create:depot' },
+      { pos: [3, 0, 2], id: 'create:creative_motor', props: { facing: 'up' }, nbt: { ScrollValue: 8 } }, cog([3, 1, 2]),
+      { pos: [2, 1, 2], id: 'create:mechanical_arm', props: { ceiling: 'false' }, nbt: { ScrollValue: 0, InteractionPoints: [
+        { Type: 'create:depot', Pos: [-1, -1, -1], Mode: 'TAKE' }, { Type: 'x', Pos: [2, -1, -1], Mode: 'DEPOSIT' }] } },
+      chest([4, 0, 1]),
+    ], [5, 3, 3])).lines[0];
+    expect(l.atMost).toBe(0);
+    expect(l.limitedByBlocks?.map((b) => [b.id, b.reason])).toEqual([['create:mechanical_arm', 'no valid deposit point']]);
+    expect(flowHeadline(l)).toBe('At most 0 items/min — mechanical arm at 2, 1, 2: no valid deposit point');
+  });
+
   it('brass SPLIT skips a full side (overflow); FORCED_SPLIT waits for it (fixed)', () => {
     // one side belt ends in stone (dead), the other leaves the structure; forward is blocked by stone
     const dead = (mode: number): B[] => [
