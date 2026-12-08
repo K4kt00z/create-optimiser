@@ -4,7 +4,7 @@
   import Credits from './Credits.svelte';
   import Viewer from './Viewer.svelte';
   import Selection from './Selection.svelte';
-  import { app } from './state.svelte';
+  import { app, syncFlow } from './state.svelte';
   import { startImprove } from './improve.svelte';
   import { untrack } from 'svelte';
 
@@ -13,6 +13,9 @@
     void app.report;
     untrack(startImprove);
   });
+
+  // Item flow, once the Item flow tab or the flow 3D mode has been shown (see wantFlow).
+  $effect(syncFlow);
 </script>
 
 <main>

@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { app, select } from './state.svelte';
+  import { app, flowLine, select, wantFlow } from './state.svelte';
   import { improve } from './improve.svelte';
-  import type { ViewMode, ViewerBlock, ViewerScene } from './viewer/scene';
+  import type { FlowView, ViewMode, ViewerBlock, ViewerScene } from './viewer/scene';
+  import { lineBlocks, lineLabel } from './flowText';
   import { posKey, type BlockReport } from '../engine/types';
 
   const MODES: { id: ViewMode; label: string }[] = [
     { id: 'texture', label: 'Textured' },
     { id: 'network', label: 'By network' },
     { id: 'status', label: 'By status' },
+    { id: 'flow', label: 'By item flow' },
   ];
+  /** lines named in the flow legend; the rest are summed up */
+  const LEGEND_LINES = 8;
 
   let mode = $state<ViewMode>('texture');
   let ready = $state(false);
@@ -57,23 +61,56 @@
   });
 
   $effect(() => {
+    if (mode === 'flow') wantFlow();
+  });
+
+  // Flow mode: each block's first item line, and every line's limiting blocks.
+  const flowView = $derived.by((): FlowView | undefined => {
+    const f = app.flow;
+    if (!f) return undefined;
+    const lineOf = new Map<string, number>();
+    for (const b of f.blockRates) {
+      const k = posKey(b.pos);
+      const have = lineOf.get(k);
+      if (have === undefined || b.line < have) lineOf.set(k, b.line);
+    }
+    return {
+      lineOf,
+      limiting: f.lines.flatMap((l) => (l.limitedByBlocks ?? []).map((b) => b.pos)),
+      arrows: f.arrows.map((a) => ({ pos: a.pos, dir: a.dir })),
+    };
+  });
+
+  $effect(() => {
     const sc = scene;
     const r = app.report;
     if (!sc || !r) return;
-    sc.setBlocks(blocks, mode, $state.snapshot(r.networks));
+    sc.setBlocks(blocks, mode, $state.snapshot(r.networks), mode === 'flow' ? flowView : undefined);
     ready = true;
   });
+
+  /** CSS colour of a line (0-based id), matching the scene: networkColour of its displayed number (golden-ratio hues). */
+  const lineColour = (id: number) => `hsl(${((((id + 1) * 0.61803398875) % 1) + 1) % 1 * 360}, 70%, 50%)`;
 
   $effect(() => {
     scene?.setSelected(app.selected);
   });
 
+  // The Improve tab's suggestion, else the line picked in the Item flow tab (each clears when its tab closes).
+  const highlight = $derived.by((): string[] => {
+    if (improve.highlight.length) return improve.highlight;
+    const f = app.flow;
+    const id = flowLine.line;
+    return f && id !== undefined ? lineBlocks(f, id).map(posKey) : [];
+  });
+
   $effect(() => {
-    scene?.setHighlight(improve.highlight);
+    scene?.setHighlight(highlight);
   });
 </script>
 
-<div class="viewer" bind:this={host} data-ready={ready ? 'true' : undefined} data-mode={mode}>
+<div class="viewer" bind:this={host} data-ready={ready ? 'true' : undefined} data-mode={mode} data-highlighted={highlight.length}
+  data-arrows={mode === 'flow' && ready ? (flowView?.arrows.length ?? 0) : undefined}>
   <div class="modes" role="group" aria-label="Colour blocks">
     {#each MODES as m (m.id)}
       <button
@@ -92,6 +129,18 @@
       <li><i class="outline"></i>bottleneck</li>
     </ul>
   {/if}
+  {#if mode === 'flow' && app.flowError}
+    <p class="legend error" role="alert">{app.flowError}</p>
+  {:else if mode === 'flow' && app.flow}
+    {@const lines = app.flow.lines}
+    <ul class="legend" aria-label="Item flow colours">
+      {#each lines.slice(0, LEGEND_LINES) as l (l.id)}
+        <li>{#if l.atMost === null}<i class="none"></i>{lineLabel(l.id)} (not analysed){:else}<i style="background:{lineColour(l.id)}"></i>{lineLabel(l.id)}{/if}</li>
+      {/each}
+      {#if lines.length > LEGEND_LINES}<li>{lines.length - LEGEND_LINES} more lines</li>{/if}
+      {#if lines.length === 0}<li>No item lines</li>{:else}<li><i class="outline"></i>limiting block</li>{/if}
+    </ul>
+  {/if}
   {#if failed}<p class="fail">3D view unavailable: WebGL could not start in this browser.</p>{/if}
 </div>
 
@@ -105,6 +154,8 @@
   .modes button:focus-visible { outline: 2px solid #26c; outline-offset: -2px; }
   .legend { position: absolute; bottom: 0.5rem; left: 0.5rem; margin: 0; padding: 0.3rem 0.5rem; list-style: none; display: flex; flex-wrap: wrap; gap: 0.6rem; font-size: 0.75rem; background: rgba(255, 255, 255, 0.85); border-radius: 4px; z-index: 1; }
   .legend i { display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.25rem; vertical-align: -0.1rem; border-radius: 2px; }
+  .legend i.none { background: #8a8f96; opacity: 0.35; }
+  .legend.error { color: #a00; }
   .legend i.outline { border: 2px solid #f2c200; box-sizing: border-box; }
   .fail { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #667; }
 </style>

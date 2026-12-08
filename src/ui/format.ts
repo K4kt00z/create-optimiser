@@ -5,6 +5,8 @@ export const fmtRpm = (n: number) => dec1.format(n);
 export const fmtOps = (n: number) => dec1.format(n);
 export const fmtPos = (p: [number, number, number]) => `${p[0]}, ${p[1]}, ${p[2]}`;
 export const shortId = (id: string) => id.replace(/^minecraft:/, '');
+/** "create:mechanical_press" → "mechanical press", "minecraft:chest" → "chest" (item-flow copy) */
+export const blockName = (id: string) => id.slice(id.indexOf(':') + 1).replace(/_/g, ' ');
 
 /** Network status as shown to the player: Create stops an overstressed network, so that wins over "OK". */
 export function netStatusLabel(n: { status: 'ok' | 'no_source' | 'conflict'; overstressed: boolean }): string {
@@ -32,7 +34,7 @@ interface EffectLike {
 }
 
 /** "press" → "presses", "mixer" → "mixers" */
-const plural = (w: string) => (/(s|sh|ch|x|z)$/.test(w) ? `${w}es` : `${w}s`);
+export const plural = (w: string) => (/(s|sh|ch|x|z)$/.test(w) ? `${w}es` : `${w}s`);
 
 /**
  * The parts of an Improve effect line: up to `maxMachines` machine changes, identical ones grouped ("Press ≈9.9 →
