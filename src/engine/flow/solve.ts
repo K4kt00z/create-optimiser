@@ -37,7 +37,8 @@ import type { FlowGraph } from './types';
  * the k-way splitter that blocked. Other limits: lift the group's capacities to Infinity and re-solve (≤ 3 times).
  *
  * `assumed` (rule chosen): a line node with source 'assumed' that carries flow or is in the limiting group, or a
- * fixed-share node of the line with a branch that can never pass anything.
+ * fixed-share node of the line with a branch that can never pass anything, or a storage the line takes from or is
+ * limited by whose supply is assumed (`supplies`).
  *
  * Determinism: nodes and lines in id order; Bland's rule in the simplex; group node ids ascending.
  */
@@ -69,7 +70,14 @@ export interface LineResult {
    * storages it fills or empties. Absent when the line is not analysed or its value is Infinity.
    */
   flows?: Map<number, number>;
+  /**
+   * Cut storages the line empties, ascending: the joint supply there (its entry cap) and whether that supply rests on
+   * assumptions (an assumed node upstream carries flow or limits it, or a fixed splitter there has a dead branch).
+   */
+  supplies?: { storage: number; atMost: number; assumed: boolean }[];
 }
+
+interface Supply { value: number; assumed: boolean }
 
 const EPS = 1e-9;
 const tol = (c: number) => (Number.isFinite(c) ? 1e-7 * (1 + Math.abs(c)) : 0);
@@ -327,8 +335,8 @@ export function solveFlow(g: FlowGraph): LineResult[] {
   });
 
   // Joint supply of each cut storage (cached).
-  const supplies = new Map<number, number>();
-  const supply = (x: number): number => {
+  const supplies = new Map<number, Supply>();
+  const supply = (x: number): Supply => {
     const known = supplies.get(x);
     if (known !== undefined) return known;
     const inU = new Uint8Array(n);
@@ -354,9 +362,17 @@ export function solveFlow(g: FlowGraph): LineResult[] {
       fixedK: U.map((v) => (v === x ? 0 : fixedK(v))),
       cont: U.map((v) => contOf.get(v)?.length ?? 0),
     };
-    const value = solveNet(net, U.map((v) => (isCut(v) ? Infinity : g.nodes[v].capacity))).value;
-    supplies.set(x, value);
-    return value;
+    const caps = U.map((v) => (isCut(v) ? Infinity : g.nodes[v].capacity));
+    const sol = solveNet(net, caps);
+    // Assumed: an assumed node carries flow or limits the supply, or a fixed splitter has a dead branch (as for lines).
+    const isAssumed = (v: number) => g.nodes[v].source === 'assumed';
+    const assumed = sol.value === Infinity
+      ? U.some(isAssumed)
+      : U.some((v, i) => isAssumed(v) && sol.flow[i] > tol(0)) ||
+        limitGroup(net, caps, sol).elems.some((e) => isAssumed(U[e])) || deadBranches(net, caps).length > 0;
+    const res = { value: sol.value, assumed };
+    supplies.set(x, res);
+    return res;
   };
 
   return lines.map((nodes, l): LineResult => {
@@ -386,8 +402,11 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     for (const c of [...fills[l]].sort((a, b) => a - b)) { exitIdx.set(c, node.length); node.push(c); caps.push(Infinity); }
     let fedFrom: LineResult['fedFrom'];
     const entryIdx = new Map<number, number>();
+    const supplied: NonNullable<LineResult['supplies']> = [];
     for (const c of [...empties[l]].sort((a, b) => a - b)) {
-      const amount = supply(c);
+      const sup = supply(c);
+      const amount = sup.value;
+      supplied.push({ storage: c, atMost: amount, assumed: sup.assumed });
       const from = fillers.get(c) ?? [];
       // Only storages with a filling line (a storage filled straight from another storage has none).
       if (from.length > 0) fedFrom ??= { storage: pos(c), line: from[0], lines: from, atMost: amount };
@@ -439,9 +458,13 @@ export function solveFlow(g: FlowGraph): LineResult[] {
     }
 
     const limitSet = new Set(first.limit?.nodes ?? []);
+    // A storage-fed entry brings the assumptions of its supply when it limits the line or the line takes from it.
+    const assumedSupply = supplied.some((x) => x.assumed &&
+      (limitSet.has(x.storage) || (main.value !== Infinity && main.flow[entryIdx.get(x.storage)!] > tol(0))));
     const assumed = nodes.some((i, e) => g.nodes[i].source === 'assumed' &&
-      ((main.value !== Infinity && main.flow[e] > tol(0)) || limitSet.has(i))) || dead.length > 0;
+      ((main.value !== Infinity && main.flow[e] > tol(0)) || limitSet.has(i))) || dead.length > 0 || assumedSupply;
     const res: LineResult = { id: l, nodes, atMost: main.value, limitedBy: first.limit, otherLimits, partial, fedFrom, ifFedFully, assumed };
+    if (supplied.length > 0) res.supplies = supplied;
     if (Number.isFinite(main.value)) res.flows = new Map(node.map((v, e) => [v, Math.max(0, main.flow[e])]));
     return res;
   });
