@@ -274,13 +274,14 @@ describe('buildFlowGraph: tunnels', () => {
       pos: [3, 1, 2], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: v === undefined ? {} : { ScrollValue: v },
     }));
     const split = at(mode(0), [3, 1, 2]);
-    expect(split.split).toBe('fixed');
+    // BrassTunnelBlockEntity.distribute (:244-310) skips full outputs unless forced: only FORCED_* are fixed shares
+    expect(split.split).toBe('overflow');
     expect(split.capacity).toBe(brassTunnelCapacity());
     expect(split.source).toBe('default_config');
-    expect(at(mode(4), [3, 1, 2]).split).toBe('overflow'); // PREFER_NEAREST
-    expect(at(mode(6), [3, 1, 2]).split).toBe('fixed'); // SYNCHRONIZE
+    const modes = [0, 1, 2, 3, 4, 5, 6].map((v) => at(mode(v), [3, 1, 2]).split);
+    expect(modes).toEqual(['overflow', 'fixed', 'overflow', 'fixed', 'overflow', 'overflow', 'overflow']);
     const missing = at(mode(), [3, 1, 2]);
-    expect(missing.split).toBe('fixed');
+    expect(missing.split).toBe('overflow');
     expect(missing.source).toBe('assumed');
     const g = mode(2);
     const t = at(g, [3, 1, 2]);
@@ -434,8 +435,8 @@ describe('buildFlowGraph: crushers, saws, brass tunnel groups', () => {
       motor([1, 0, 0], 'south', -64),
       ...belt([1, 0, 2], 4, 'east'),
       motor([1, 0, 3], 'north', 64),
-      { pos: [3, 1, 1], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'straight' }, nbt: { ScrollValue: 2 } },
-      { pos: [3, 1, 2], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'straight' }, nbt: { ScrollValue: 2 } },
+      { pos: [3, 1, 1], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'straight' }, nbt: { ScrollValue: 3 } },
+      { pos: [3, 1, 2], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'straight' }, nbt: { ScrollValue: 3 } },
     ]));
     consistent(g);
     const m1 = at(g, [3, 1, 1]);

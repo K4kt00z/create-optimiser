@@ -42,10 +42,10 @@ describe('mechanical arm', () => {
     expect(g.in[a.id]).toHaveLength(1);
   });
 
-  it('mode by ScrollValue: ROUND_ROBIN (0) and FORCED_ROUND_ROBIN (1) → fixed, PREFER_FIRST (2) → overflow', () => {
+  it('mode by ScrollValue: only FORCED_ROUND_ROBIN (1) → fixed; ROUND_ROBIN (0) and PREFER_FIRST (2) skip full outputs → overflow', () => {
     const pts: Point[] = [{ at: [5, 1, 1], mode: 'TAKE' }, { at: [4, 1, 2], mode: 'DEPOSIT' }, { at: [4, 1, 0], mode: 'DEPOSIT' }];
     const blocks = [depot([5, 1, 1]), depot([4, 1, 2]), depot([4, 1, 0])];
-    for (const [v, split] of [[0, 'fixed'], [1, 'fixed'], [2, 'overflow']] as const) {
+    for (const [v, split] of [[0, 'overflow'], [1, 'fixed'], [2, 'overflow']] as const) {
       const g = flow(sch([...arm(pts, { ScrollValue: v }), ...blocks]));
       const a = at(g, ARM);
       expect(a.split).toBe(split);
@@ -57,7 +57,7 @@ describe('mechanical arm', () => {
   it('missing ScrollValue → ROUND_ROBIN (index 0), source assumed', () => {
     const g = flow(sch([...arm([{ at: [5, 1, 1], mode: 'TAKE' }, { at: [4, 1, 2], mode: 'DEPOSIT' }], {}), depot([5, 1, 1]), depot([4, 1, 2])]));
     const a = at(g, ARM);
-    expect(a.split).toBe('fixed');
+    expect(a.split).toBe('overflow');
     expect(a.source).toBe('assumed');
   });
 

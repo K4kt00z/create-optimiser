@@ -430,14 +430,14 @@ export const fixtures: Fixture[] = [
   },
   {
     name: 'flow_tunnel_split',
-    // chest → brass belt funnel (9600/min) → belt → brass tunnel (SPLIT, 7680/min) on the last segment → two side belts,
+    // chest → brass belt funnel (9600/min) → belt → brass tunnel (FORCED_SPLIT, 7680/min) on the last segment → two side belts,
     // each under a press at 64 RPM (≈38.71/min) → out of the structure. Equal shares: 2 × 38.71 ≈ 77.42/min.
     spec: {
       size: [5, 3, 8],
       blocks: [
         ...belt([1, 0, 3], 3, 'east'), motor([1, 0, 2], 'south', -64),
         chest([0, 1, 3]), beltFunnel([1, 1, 3], 'east', true),
-        { pos: [3, 1, 3], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: { ScrollValue: 0 } },
+        { pos: [3, 1, 3], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: { ScrollValue: 1 } },
         { pos: [4, 0, 3], id: 'minecraft:stone' },
         ...belt([3, 0, 4], 4, 'south'), motor([2, 0, 4], 'east', 64),
         press([3, 2, 5], 'north'), motor([3, 2, 6], 'north', 64),

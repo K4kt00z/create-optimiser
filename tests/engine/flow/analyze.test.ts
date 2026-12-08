@@ -58,6 +58,20 @@ describe('analyzeFlow: final review probes', () => {
     expect(l.limitedBy?.share).toEqual({ of: 3, part: 62, den: 64 });
     expect(l.assumed).toBe(true);
   });
+
+  it('brass SPLIT skips a full side (overflow); FORCED_SPLIT waits for it (fixed)', () => {
+    // one side belt ends in stone (dead), the other leaves the structure; forward is blocked by stone
+    const dead = (mode: number): B[] => [
+      ...belt([1, 0, 3], 3, 'east'), motor([1, 0, 2], 'south', -64),
+      chest([0, 1, 3]), bf([1, 1, 3], 'east', true),
+      { pos: [3, 1, 3], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: { ScrollValue: mode } },
+      { pos: [4, 0, 3], id: 'minecraft:stone' },
+      ...belt([3, 0, 4], 3, 'south'), motor([2, 0, 4], 'east', 64), { pos: [3, 0, 7], id: 'minecraft:stone' },
+      ...belt([3, 0, 2], 3, 'north'), motor([2, 0, 2], 'east', -64),
+    ];
+    expect(run(sch(dead(0), [8, 4, 8])).lines[0].atMost).toBe(7680); // SPLIT: the brass tunnel's own rate
+    expect(run(sch(dead(1), [8, 4, 8])).lines[0].atMost).toBe(0); // FORCED_SPLIT
+  });
 });
 
 describe('analyzeFlow: report details', () => {
@@ -304,7 +318,7 @@ describe('roundRate', () => {
 });
 
 /**
- * 200,000 stone + ~2,000 logistics blocks. 10 units, each: chest → brass belt funnel → 40-belt → brass tunnel (SPLIT) on
+ * 200,000 stone + ~2,000 logistics blocks. 10 units, each: chest → brass belt funnel → 40-belt → brass tunnel (FORCED_SPLIT) on
  * the last segment → two side belts → pulling belt funnels → chests X and Y; X and Y each feed a press line
  * (andesite belt funnel → 70-belt under 10 presses → pulling belt funnel → item vault). 20 press lines downstream of fixed splitters.
  */
@@ -329,7 +343,7 @@ function largeBuild(): Schematic {
   for (let u = 0; u < 10; u++) {
     const c = 11 * u + 6;
     blocks.push(chest([0, 2, c]), funnel([1, 2, c], 'east', true), ...belt([1, 1, c], M, 'east'), motor([1, 1, c - 1], 'south', -64));
-    blocks.push({ pos: [M, 2, c], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: { ScrollValue: 0 } });
+    blocks.push({ pos: [M, 2, c], id: 'create:brass_tunnel', props: { horizontal_axis: 'x', shape: 'cross' }, nbt: { ScrollValue: 1 } });
     blocks.push({ pos: [M + 1, 1, c], id: 'minecraft:stone' });
     blocks.push(...belt([M, 1, c - 1], 3, 'north'), motor([M - 1, 1, c - 1], 'east', -64), funnel([M, 2, c - 3], 'south'), chest([M, 2, c - 4]));
     blocks.push(...belt([M, 1, c + 1], 3, 'south'), motor([M - 1, 1, c + 1], 'east', 64), funnel([M, 2, c + 3], 'north'), chest([M, 2, c + 4]));

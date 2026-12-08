@@ -96,9 +96,9 @@ export function armBeltTaps(ctx: FlowBuildCtx): Vec3[] {
 /**
  * One `arm` node per mechanical arm; TAKE point → arm (through `takeFrom`, so a depot under a press hands over the
  * pressed items and one under a deployer/spout makes the arm "fed by" that block) and arm → DEPOSIT point.
- * Capacity armCapacity(rpm) (rates.ts); split by SelectionMode: ROUND_ROBIN/FORCED_ROUND_ROBIN take turns
- * (ArmBlockEntity.searchForItem/searchForDestination :251-326 start after the last used index) → fixed;
- * PREFER_FIRST always starts at 0 → overflow.
+ * Capacity armCapacity(rpm) (rates.ts); split by SelectionMode (ArmBlockEntity.searchForDestination :289-326): only
+ * FORCED_ROUND_ROBIN looks at just the next output and waits for it → fixed; ROUND_ROBIN scans on past outputs that
+ * refuse the item and PREFER_FIRST always starts at 0 → overflow.
  */
 export function addArmEdges(ctx: FlowBuildCtx): void {
   for (const b of ctx.s.blocks) {
@@ -117,7 +117,7 @@ export function addArmEdges(ctx: FlowBuildCtx): void {
     else if (rpm === 0) { capacity = 0; reason = 'not moving'; }
     const source: CapSource = modeKnown && !networkAssumed(ctx, b.pos) ? 'file' : 'assumed';
     const arm = addNode(ctx, {
-      kind: 'arm', blockId: ARM, blocks: [b.pos], capacity, source, split: mode === 'PREFER_FIRST' ? 'overflow' : 'fixed',
+      kind: 'arm', blockId: ARM, blocks: [b.pos], capacity, source, split: mode === 'FORCED_ROUND_ROBIN' ? 'fixed' : 'overflow',
       ...(reason ? { reason } : {}),
     });
 

@@ -36,7 +36,12 @@ const LOGISTICS = new Map((logisticsJson as { id: string; kind: FlowKind }[]).ma
 
 /** Brass tunnel SelectionMode (BrassTunnelBlockEntity.java:754-761), by ScrollValue index. */
 const TUNNEL_MODES = ['SPLIT', 'FORCED_SPLIT', 'ROUND_ROBIN', 'FORCED_ROUND_ROBIN', 'PREFER_NEAREST', 'RANDOMIZE', 'SYNCHRONIZE'] as const;
-const OVERFLOW_TUNNEL_MODES = new Set(['PREFER_NEAREST', 'RANDOMIZE']);
+/**
+ * Only the forced modes keep equal shares when an output is full: BrassTunnelBlockEntity.distribute
+ * (BrassTunnelBlockEntity.java:244-310) returns on a full output when `force`, and otherwise skips it (SPLIT, ROUND_ROBIN,
+ * PREFER_NEAREST, RANDOMIZE, SYNCHRONIZE), so those overflow.
+ */
+const FIXED_TUNNEL_MODES = new Set(['FORCED_SPLIT', 'FORCED_ROUND_ROBIN']);
 
 const HORIZONTALS: readonly Direction[] = ['north', 'south', 'west', 'east'];
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -736,7 +741,7 @@ export function buildFlowGraph(s: Schematic, report: AnalysisReport): FlowGraph 
     const scroll = members[0].nbt?.ScrollValue;
     const modeKnown = typeof scroll === 'number' && scroll >= 0 && scroll < TUNNEL_MODES.length;
     const mode = TUNNEL_MODES[modeKnown ? (scroll as number) : 0];
-    const split = OVERFLOW_TUNNEL_MODES.has(mode) ? 'overflow' : 'fixed';
+    const split = FIXED_TUNNEL_MODES.has(mode) ? 'fixed' : 'overflow';
     const source: CapSource = modeKnown ? 'default_config' : 'assumed';
     const onBelt = (b: BlockInstance) => { const bi = ctx.belts.get(posKey(rel(b.pos, 'down'))); return !!bi && bi.complete && bi.horizontal; };
     if (members.length === 1) {
